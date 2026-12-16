@@ -1,0 +1,128 @@
+# din-agent
+
+**Work with the DIN / InfiniteZero DevNet by talking to an AI assistant, instead of typing `dincli` commands.**
+
+`din-agent` is an [MCP](https://modelcontextprotocol.io) (Model Context Protocol) server. It gives AI assistants a set of tools for [DIN DevNet](https://github.com/InfiniteZeroFoundation/DevNet), a federated-learning network coordinated by smart contracts. You connect it to an MCP client such as Claude Code, Claude Desktop, VS Code or Cursor, ask questions in plain language, and the assistant calls the tools to get the answers.
+
+> **Status: v0, early.** Read-only tools only. Nothing signs or sends a transaction, and din-agent never asks for or stores a wallet, private key or password.
+
+## How it works
+
+```
+ You ──chat──▶ MCP client + its LLM ──tool calls──▶ din-agent ──▶ DIN DevNet
+              (Claude Code, Desktop,                (this repo)    ├─ subgraph (The Graph)
+               VS Code, Cursor, ...)                               ├─ dincli
+                                                                   └─ contracts on Optimism Sepolia
+```
+
+| Layer | What it is | Where it comes from |
+|---|---|---|
+| **MCP client + LLM** | The app you chat in. Its model decides which tool to call. | Any MCP-capable app, with any model |
+| **din-agent** | The tools: read DIN data, and later prepare `dincli` actions | **This repo** |
+| **DIN DevNet** | Smart contracts, the `dincli` CLI and the subgraph indexer | [DevNet repo](https://github.com/InfiniteZeroFoundation/DevNet) |
+
+din-agent has **no built-in LLM** and needs no API key. It works with whatever model your MCP client uses.
+
+### Example
+
+What a session looks like. ✅ marks tools that exist today; 🔜 marks planned ones.
+
+> **You:** What's happening with model 0's training round?
+> **Assistant:** *(calls `gi_state` ✅)* Model 0 is in GI 1, state 15 `LMSevaluationStarted`: auditors are scoring the clients' submitted local models. The round hasn't ended. *(Real output from a DevNet 2.0-candidate test deployment on OP Sepolia, 16 Dec 2026. The subgraph was hours behind, so din-agent skipped it and read the chain through `dincli`.)*
+>
+> **You:** How many auditors are evaluating it?
+> **Assistant:** *(calls `gi_participants` ✅)* 9 auditors are registered for GI 1, in 3 batches of 3, and they're evaluating 9 local models submitted by clients. Scoring is commit-reveal: 3 auditors had committed scores and none had revealed yet. *(Real output, same deployment; the subgraph data was several hours old.)*
+>
+> **You:** Which models are registered?
+> **Assistant:** *(calls `list_models` ✅)* …
+>
+> **You:** My local-model submission failed. Why?
+> **Assistant:** *(calls `explain_tx` 🔜)* It reverted because the submission window isn't open yet. The model owner has to start it first.
+
+## Tools
+
+| Tool | What it does | Data source | Status |
+|---|---|---|---|
+| `gi_state` | State of a model's training round (global iteration, GI): its phase and whether it has ended | Subgraph, falling back to `dincli task gi show-state` | ✅ subgraph; ✅ `dincli` fallback with DevNet PR #418 (not merged yet) |
+| `gi_participants` | Who's in a round: registered aggregators and auditors, auditor batches, how many auditors have committed and revealed scores (commit-reveal), and the clients' local models with their evaluation results | Subgraph, falling back to 4 `dincli model-owner … show` commands (read-only, so they work for anyone, not just the model owner) | ✅ both paths (`dincli` with PR #418) |
+| `list_models` | Registered models, newest first, with each one's latest round | Subgraph | ✅ |
+| `din_contracts` | DIN platform contract addresses | `dincli system din-info` | ✅ with DevNet PR #418 (not merged yet) |
+| `dincli_version` | Installed `dincli` version | `dincli version` | ✅ |
+
+Status key: ✅ tested live against the DevNet 2.0 candidate on OP Sepolia (16 Dec 2026)
+
+### Where the data comes from
+
+1. **The subgraph first**, when `DIN_SUBGRAPH_URL` is set. It needs no wallet, it's fast, and it has the history.
+2. **`dincli` as the fallback**, when there's no subgraph, it's down, or it hasn't indexed the data yet.
+3. **`dincli` only for actions** (planned). The user's own wallet signs in `dincli`.
+
+Every answer says which source it came from. A subgraph answer also says which block it's indexed up to and how old that block is.
+
+**Stale subgraphs are skipped.** A subgraph can fall behind while still reporting itself "synced". On 16 Dec 2026 a local graph-node hit RPC rate limits (HTTP 429) and stalled about 9 hours behind. So din-agent checks the indexed block's timestamp. If it's older than `DIN_SUBGRAPH_MAX_LAG_S` (default 10 minutes), `gi_state` falls back to `dincli`, and subgraph-only tools return an error instead of old data.
+
+**Upstream fix:** released `dincli` asks for a wallet password even for read-only commands, so the `dincli` fallback can't run from an MCP server. The fix is [DevNet #417](https://github.com/InfiniteZeroFoundation/DevNet/issues/417) / [PR #418](https://github.com/InfiniteZeroFoundation/DevNet/pull/418), open and not merged yet. The `dincli` tools work with that branch.
+
+## Roadmap
+
+1. **Read** (now): round status, models, contracts.
+2. **Explain:** decode why a transaction failed, and answer protocol questions from the DevNet docs (RAG).
+3. **Act:** register, stake, submit a model. The assistant proposes the exact `dincli` command, you confirm it, and `dincli` signs with your wallet. din-agent never holds keys.
+4. **Remote:** an HTTP transport with authentication, deployed to the cloud, so you can connect without a local install.
+
+## Setup
+
+Requires Python 3.12+, [uv](https://docs.astral.sh/uv/) and, for the `dincli` tools, `dincli` on your `PATH`.
+
+```bash
+git clone <this repo> && cd din-agent
+uv sync
+uv run pytest        # 25 unit tests; they never touch the chain or a real subgraph
+```
+
+### Configure
+
+| Variable | Needed for | Example |
+|---|---|---|
+| `DIN_SUBGRAPH_URL` | `list_models`, and the fast path of `gi_state` | `http://localhost:8000/subgraphs/name/din-protocol` (local graph-node from DevNet's `subgraph/`) |
+| `DIN_SUBGRAPH_NETWORK` | Which network the subgraph indexes. When a tool call names a network, the subgraph is used only if it matches; otherwise din-agent reads through `dincli` | `sepolia_op_devnet` |
+| `DIN_SUBGRAPH_MAX_LAG_S` | How old subgraph data may be before it's skipped (default `600`) | `600` |
+| `DIN_DINCLI` | Which `dincli` to run (default: the one on `PATH`) | `/path/to/dincli` or a wrapper script |
+| `DIN_DINCLI_CWD` | Folder to run `dincli` in. `dincli` reads RPC URLs from `./.env`, so use the folder holding yours | `/path/to/your/din-state` |
+
+There's no default URL on purpose. A subgraph indexes a single deployment, so it has to match the network you use, and so does `dincli`. `dincli` takes contract addresses from its bundled `config/din_info.json`, so a `dincli` built for another deployment (for example DevNet 1.0 vs a 2.0 test deployment on the same chain) silently reads different contracts. Check that `din_contracts` shows the addresses you expect. Use the query path **without** `/graphql`: graph-node answers query POSTs at `/subgraphs/name/<name>`, and `.../graphql` is only the browser playground.
+
+### Connect to an MCP client
+
+**Claude Code.** Run this once, in any terminal and from any folder. `--scope user` makes din-agent available in every Claude Code session, wherever you start it. Without it, the server is registered only for the folder you ran the command in.
+
+```bash
+claude mcp add din-agent --scope user \
+  --env DIN_SUBGRAPH_URL=http://localhost:8000/subgraphs/name/din-protocol \
+  --env DIN_SUBGRAPH_NETWORK=sepolia_op_devnet \
+  --env DIN_DINCLI_CWD=/path/to/your/din-state \
+  -- uv --directory /path/to/din-agent run din-agent
+```
+
+- `DIN_SUBGRAPH_URL` is optional. Leave it out if you don't run a subgraph, and din-agent will use `dincli` only.
+- `DIN_DINCLI_CWD` should be the folder holding your `dincli` `.env`, the one with your RPC URL.
+- Add `--env DIN_DINCLI=/path/to/dincli` if the `dincli` you want isn't the one on your `PATH`.
+
+Then:
+
+1. Open a **new** Claude Code session. Sessions that are already running don't pick up new servers.
+2. Type `/mcp` and check that `din-agent` is connected.
+3. Ask: *"What's the state of model 0's current training round?"*
+
+To change the settings later, run `claude mcp remove din-agent --scope user`, then add it again.
+
+**Other clients** (Claude Desktop, VS Code, Cursor, ...): add a stdio server with the command `uv --directory /path/to/din-agent run din-agent` and the same environment variables, in the client's MCP server settings.
+
+## Safety
+
+- **Read-only today.** Every tool is marked read-only for MCP clients. Everything they read is public on-chain data, so you don't need any DIN role to use them. `dincli`'s `model-owner` reads are open to anyone. Roles are enforced only on transactions, and sensitive data (such as audit test sets) is protected by encryption and commit-reveal, not by hiding reads.
+- **No secrets.** din-agent never asks for or stores keys. `dincli` runs with no stdin, so it can never read the MCP message stream, for example as a password prompt.
+- **Allow-list, no shell.** Only the `dincli` commands in `dincli_runner.ALLOWED` can run, and arguments are passed as a list, so tool input can't become an extra command or flag.
+- **Inputs are validated** before anything runs: known networks only, non-negative IDs, bounded limits.
+
+See [`docs/design.md`](docs/design.md) for design decisions and open questions.

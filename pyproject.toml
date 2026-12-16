@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "MCP server that lets AI assistants read and (later) drive the DIN DevNet federated-learning workflow through dincli"
 readme = "README.md"
 authors = [
-    { name = "umeradl", email = "umermajeed.cto@gmail.com" }
+    { name = "Umer Majeed", email = "10938039+umermjd11@users.noreply.github.com" }
 ]
 requires-python = ">=3.12"
 dependencies = [

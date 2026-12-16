@@ -16,6 +16,7 @@ TIMEOUT_S = 10
 MAX_LAG_S = int(os.environ.get("DIN_SUBGRAPH_MAX_LAG_S", "600"))
 
 # GIstates enum from foundry/src/DINShared.sol (develop, DevNet 2.0), indexed by uint8 value.
+# tests/test_gi_states.py fails when this drifts from DevNet.
 GI_STATES = [
     "AwaitingDINTaskAuditorToBeSet", "AwaitingDINTaskCoordinatorAsSlasher",
     "AwaitingDINTaskAuditorAsSlasher", "AwaitingGenesisModel", "GenesisModelCreated",
@@ -37,13 +38,18 @@ def url() -> str | None:
     return os.environ.get("DIN_SUBGRAPH_URL", "").strip() or None
 
 
+def indexed_network() -> str | None:
+    """The dincli network name the subgraph indexes (DIN_SUBGRAPH_NETWORK), if set."""
+    return os.environ.get("DIN_SUBGRAPH_NETWORK", "").strip() or None
+
+
 def check_network(network: str | None) -> None:
     """A subgraph indexes one network, and queries carry no network filter. If the
     caller names a network, use the subgraph only when DIN_SUBGRAPH_NETWORK says it
     indexes that one; otherwise raise so the caller falls back to dincli."""
     if network is None or url() is None:  # no subgraph: let the query report why
         return
-    indexed = os.environ.get("DIN_SUBGRAPH_NETWORK", "").strip() or None
+    indexed = indexed_network()
     if indexed != network:
         where = repr(indexed) if indexed else "an unnamed network (set DIN_SUBGRAPH_NETWORK)"
         raise SubgraphUnavailable(f"network {network!r} requested, but the subgraph is set for {where}")

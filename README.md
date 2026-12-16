@@ -61,6 +61,8 @@ Every answer says which source it came from. A subgraph answer also says which b
 
 **Stale subgraphs are skipped.** A subgraph can fall behind while still reporting itself "synced". On 16 Dec 2026 a local graph-node hit RPC rate limits (HTTP 429) and stalled about 9 hours behind. So din-agent checks the indexed block's timestamp. If it's older than `DIN_SUBGRAPH_MAX_LAG_S` (default 10 minutes), `gi_state` falls back to `dincli`, and subgraph-only tools return an error instead of old data.
 
+**Mixed deployments are refused.** The subgraph and `dincli` can read different DIN deployments on the same chain. On 16 Dec 2026 `dincli` read DevNet 1.0 while the subgraph read the 2.0 candidate, and the answers disagreed with no warning. Now, on its first subgraph read, din-agent compares `dincli`'s Coordinator address (from `system din-info`) with the contracts the subgraph indexes. If they differ, it doesn't use the subgraph, and the answer says why. This takes one `dincli` call (a few seconds) per server session. When `dincli` isn't available there's no second source to conflict with, so the subgraph is used as before.
+
 **Upstream fix:** released `dincli` asks for a wallet password even for read-only commands, so the `dincli` fallback can't run from an MCP server. The fix is [DevNet #417](https://github.com/InfiniteZeroFoundation/DevNet/issues/417) / [PR #418](https://github.com/InfiniteZeroFoundation/DevNet/pull/418), open and not merged yet. The `dincli` tools work with that branch.
 
 ## Roadmap
@@ -77,7 +79,8 @@ Requires Python 3.12+, [uv](https://docs.astral.sh/uv/) and, for the `dincli` to
 ```bash
 git clone <this repo> && cd din-agent
 uv sync
-uv run pytest        # 25 unit tests; they never touch the chain or a real subgraph
+uv run pytest        # 32 tests; only one reads the network: it fetches DevNet's DINShared.sol
+                     # to check the GI state names (set DIN_DEVNET_SHARED_SOL to a local copy)
 ```
 
 ### Configure
@@ -90,7 +93,7 @@ uv run pytest        # 25 unit tests; they never touch the chain or a real subgr
 | `DIN_DINCLI` | Which `dincli` to run (default: the one on `PATH`) | `/path/to/dincli` or a wrapper script |
 | `DIN_DINCLI_CWD` | Folder to run `dincli` in. `dincli` reads RPC URLs from `./.env`, so use the folder holding yours | `/path/to/your/din-state` |
 
-There's no default URL on purpose. A subgraph indexes a single deployment, so it has to match the network you use, and so does `dincli`. `dincli` takes contract addresses from its bundled `config/din_info.json`, so a `dincli` built for another deployment (for example DevNet 1.0 vs a 2.0 test deployment on the same chain) silently reads different contracts. Check that `din_contracts` shows the addresses you expect. Use the query path **without** `/graphql`: graph-node answers query POSTs at `/subgraphs/name/<name>`, and `.../graphql` is only the browser playground.
+There's no default URL on purpose. A subgraph indexes a single deployment, so it has to match the network you use, and so does `dincli`. `dincli` takes contract addresses from its bundled `config/din_info.json`, so a `dincli` built for another deployment (for example DevNet 1.0 vs a 2.0 test deployment on the same chain) reads different contracts. din-agent detects that and refuses to mix the two (see above), but check that `din_contracts` shows the addresses you expect. Use the query path **without** `/graphql`: graph-node answers query POSTs at `/subgraphs/name/<name>`, and `.../graphql` is only the browser playground.
 
 ### Connect to an MCP client
 

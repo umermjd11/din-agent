@@ -5,7 +5,8 @@ and no tool ever receives a wallet, key or password.
 
 Data source priority for reads:
   1. the subgraph (DIN_SUBGRAPH_URL): no wallet needed, fast, has history;
-  2. dincli, when the subgraph isn't configured, fails, or hasn't indexed the data yet.
+  2. dincli, when the subgraph isn't configured, fails, is stale, hasn't indexed the
+     data yet, or indexes a different deployment from dincli's (deployment.py).
 Writes (later) will go through dincli only.
 """
 
@@ -13,7 +14,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from din_agent import dincli_runner, subgraph
+from din_agent import deployment, dincli_runner, subgraph
 from din_agent.dincli_runner import DincliError
 from din_agent.subgraph import SubgraphUnavailable
 
@@ -66,6 +67,7 @@ def gi_state(model_id: int, gi: int | None = None, network: str | None = None) -
     network = _network(network)
     try:
         subgraph.check_network(network)
+        deployment.check(network or subgraph.indexed_network())
         return subgraph.gi_state(model_id, gi)
     except SubgraphUnavailable as e:
         reason = str(e)
@@ -88,6 +90,7 @@ def gi_participants(model_id: int, gi: int | None = None, network: str | None = 
     network = _network(network)
     try:
         subgraph.check_network(network)
+        deployment.check(network or subgraph.indexed_network())
         return subgraph.gi_participants(model_id, gi)
     except SubgraphUnavailable as e:
         reason = str(e)
@@ -126,6 +129,7 @@ def list_models(limit: int = 20) -> str:
     if not 1 <= limit <= 100:
         raise ToolError("limit must be between 1 and 100")
     try:
+        deployment.check(subgraph.indexed_network())
         return subgraph.list_models(limit)
     except SubgraphUnavailable as e:
         raise ToolError(f"list_models needs the subgraph: {e}") from e

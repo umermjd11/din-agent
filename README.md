@@ -2,6 +2,10 @@
 
 **Work with the DIN / InfiniteZero DevNet by talking to an AI assistant, instead of typing `dincli` commands.**
 
+![Claude Code answering a DevNet question through din-agent](docs/din-agent-demo.gif)
+
+*A real run (16 Dec 2026), replayed faster: Claude Code with only din-agent's tools allowed. The subgraph was 3 hours behind, so din-agent read the contracts through `dincli` and said so.*
+
 `din-agent` is an [MCP](https://modelcontextprotocol.io) (Model Context Protocol) server. It gives AI assistants a set of tools for [DIN DevNet](https://github.com/InfiniteZeroFoundation/DevNet), a federated-learning network coordinated by smart contracts. You connect it to an MCP client such as Claude Code, Claude Desktop, VS Code or Cursor, ask questions in plain language, and the assistant calls the tools to get the answers.
 
 > **Status: v0, early.** Read-only tools only. Nothing signs or sends a transaction, and din-agent never asks for or stores a wallet, private key or password.

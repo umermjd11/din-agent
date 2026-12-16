@@ -8,3 +8,7 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Private study guide lives outside this repo
+docs/din-agent-guide.pdf
+docs/build_guide_pdf.py

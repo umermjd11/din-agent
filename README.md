@@ -12,6 +12,8 @@
 
 ## How it works
 
+For the full picture (design decisions, a code tour, safety and tests), see **[docs/guide.md](docs/guide.md)**.
+
 ```
  You ──chat──▶ MCP client + its LLM ──tool calls──▶ din-agent ──▶ DIN DevNet
               (Claude Code, Desktop,                (this repo)    ├─ subgraph (The Graph)

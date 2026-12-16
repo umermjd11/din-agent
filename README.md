@@ -135,3 +135,7 @@ To change the settings later, run `claude mcp remove din-agent --scope user`, th
 - **Inputs are validated** before anything runs: known networks only, non-negative IDs, bounded limits.
 
 See [`docs/design.md`](docs/design.md) for design decisions and open questions.
+
+## License
+
+[MIT](LICENSE)

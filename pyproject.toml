@@ -3,6 +3,8 @@ name = "din-agent"
 version = "0.1.0"
 description = "MCP server that lets AI assistants read and (later) drive the DIN DevNet federated-learning workflow through dincli"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "Umer Majeed", email = "10938039+umermjd11@users.noreply.github.com" }
 ]

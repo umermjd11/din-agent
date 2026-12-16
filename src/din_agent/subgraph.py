@@ -10,10 +10,15 @@ import time
 
 import httpx
 
+from din_agent import chain
+
 TIMEOUT_S = 10
 # A subgraph can stall (e.g. its RPC provider rate-limits it) while still reporting
 # itself "synced". Treat data older than this as stale and let callers fall back.
 MAX_LAG_S = int(os.environ.get("DIN_SUBGRAPH_MAX_LAG_S", "600"))
+# The same check against the chain itself: how many blocks the subgraph may trail the
+# chain head an RPC node reports. 300 blocks is about 10 minutes on Optimism Sepolia (2 s blocks).
+MAX_LAG_BLOCKS = int(os.environ.get("DIN_SUBGRAPH_MAX_LAG_BLOCKS", "300"))
 
 # GIstates enum from foundry/src/DINShared.sol (develop, DevNet 2.0), indexed by uint8 value.
 # tests/test_gi_states.py fails when this drifts from DevNet.
@@ -88,7 +93,19 @@ def check_fresh(data: dict, now: float | None = None) -> str:
             f"subgraph is stale: indexed up to block {number}, {lag // 60} min behind "
             f"(limit {MAX_LAG_S // 60} min)"
         )
-    return f"indexed up to block {number} ({max(lag, 0)} s ago)"
+    # The time above still comes from the indexer's own data. Ask the chain for its head
+    # too, so the lag is measured without trusting the indexer at all.
+    try:
+        head = chain.head_block()
+    except chain.ChainUnavailable as e:
+        return f"indexed up to block {number} ({max(lag, 0)} s ago; chain head not checked: {e})"
+    behind = head - int(number)
+    if behind > MAX_LAG_BLOCKS:
+        raise SubgraphUnavailable(
+            f"subgraph is stale: indexed up to block {number}, {behind} blocks behind the chain "
+            f"head {head} (limit {MAX_LAG_BLOCKS})"
+        )
+    return f"indexed up to block {number}, chain head {head} ({max(behind, 0)} blocks behind)"
 
 
 _GI_FIELDS = "gi currentState ended globalModelCID startedAtTimestamp endedAtTimestamp"

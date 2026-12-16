@@ -65,7 +65,7 @@ Status key: ✅ tested live against the DevNet 2.0 candidate on OP Sepolia (16 D
 
 Every answer says which source it came from. A subgraph answer also says which block it's indexed up to and how old that block is.
 
-**Stale subgraphs are skipped.** A subgraph can fall behind while still reporting itself "synced". On 16 Dec 2026 a local graph-node hit RPC rate limits (HTTP 429) and stalled about 9 hours behind. So din-agent checks the indexed block's timestamp. If it's older than `DIN_SUBGRAPH_MAX_LAG_S` (default 10 minutes), `gi_state` falls back to `dincli`, and subgraph-only tools return an error instead of old data.
+**Stale subgraphs are skipped.** A subgraph can fall behind while still reporting itself "synced". On 16 Dec 2026 a local graph-node hit RPC rate limits (HTTP 429) and stalled about 9 hours behind. So din-agent checks the indexed block twice: its timestamp against the clock (`DIN_SUBGRAPH_MAX_LAG_S`, default 10 minutes), and its number against the chain head from an RPC node (`DIN_SUBGRAPH_MAX_LAG_BLOCKS`, default 300 blocks), so the lag is measured without trusting the indexer. If either is exceeded, tools fall back to `dincli`, and subgraph-only tools return an error instead of old data.
 
 **Mixed deployments are refused.** The subgraph and `dincli` can read different DIN deployments on the same chain. On 16 Dec 2026 `dincli` read DevNet 1.0 while the subgraph read the 2.0 candidate, and the answers disagreed with no warning. Now, on its first subgraph read, din-agent compares `dincli`'s Coordinator address (from `system din-info`) with the contracts the subgraph indexes. If they differ, it doesn't use the subgraph, and the answer says why. This takes one `dincli` call (a few seconds) per server session. When `dincli` isn't available there's no second source to conflict with, so the subgraph is used as before.
 
@@ -96,6 +96,8 @@ uv run pytest        # 32 tests; only one reads the network: it fetches DevNet's
 | `DIN_SUBGRAPH_URL` | `list_models`, and the fast path of `gi_state` | `http://localhost:8000/subgraphs/name/din-protocol` (local graph-node from DevNet's `subgraph/`) |
 | `DIN_SUBGRAPH_NETWORK` | Which network the subgraph indexes. When a tool call names a network, the subgraph is used only if it matches; otherwise din-agent reads through `dincli` | `sepolia_op_devnet` |
 | `DIN_SUBGRAPH_MAX_LAG_S` | How old subgraph data may be before it's skipped (default `600`) | `600` |
+| `DIN_SUBGRAPH_MAX_LAG_BLOCKS` | How many blocks the subgraph may trail the chain head (default `300`, about 10 minutes on OP Sepolia) | `300` |
+| `DIN_RPC_URL` | RPC node for the chain-head check. If unset, din-agent uses `SEPOLIA_OP_DEVNET_RPC_URL` from the `.env` in `DIN_DINCLI_CWD`, the same RPC `dincli` uses. Without either, only the time check runs, and answers say so | `https://...` |
 | `DIN_DINCLI` | Which `dincli` to run (default: the one on `PATH`) | `/path/to/dincli` or a wrapper script |
 | `DIN_DINCLI_CWD` | Folder to run `dincli` in. `dincli` reads RPC URLs from `./.env`, so use the folder holding yours | `/path/to/your/din-state` |
 

@@ -151,7 +151,9 @@ Every read tool follows the same pattern: **validate input, try the subgraph, fa
 
 A graph-node can stall and still report itself healthy. In one case its RPC provider rate-limited it (HTTP 429), and it stopped about 17,500 blocks (about 9.7 hours) behind. Its status still said `synced: true, health: healthy`, because its own view of the chain head was stale too.
 
-So every subgraph query also asks for `_meta { block { number timestamp } }`, and `check_fresh()` compares that block's time with the current time. If the data is older than `DIN_SUBGRAPH_MAX_LAG_S` (default 600 s), the subgraph counts as unavailable and the tool falls back to dincli. The same risk in `dincli dinrep` is tracked upstream as [DevNet #420](https://github.com/InfiniteZeroFoundation/DevNet/issues/420).
+So every subgraph query also asks for `_meta { block { number timestamp } }`, and `check_fresh()` compares that block's time with the current time. If the data is older than `DIN_SUBGRAPH_MAX_LAG_S` (default 600 s), the subgraph counts as unavailable and the tool falls back to dincli.
+
+That time still comes from the indexer's own data. So `check_fresh()` also asks an RPC node for the chain's latest block (`eth_blockNumber`) and compares it with the indexed block number. More than `DIN_SUBGRAPH_MAX_LAG_BLOCKS` behind (default 300, about 10 minutes on Optimism Sepolia's 2-second blocks) also counts as stale. The RPC is `DIN_RPC_URL`, or the same one `dincli` uses (from the `.env` in `DIN_DINCLI_CWD`). If no RPC is available, only the time check runs and the answer says the chain head wasn't checked. Since RPC URLs usually carry an API key, error messages never include the URL. (Suggested by a reader of the launch post: "synced" is a claim, not a proof.) The same risk in `dincli dinrep` is tracked upstream as [DevNet #420](https://github.com/InfiniteZeroFoundation/DevNet/issues/420).
 
 ### 4.3 Never mix two deployments
 
@@ -183,6 +185,7 @@ src/din_agent/
   subgraph.py        GraphQL queries to the subgraph, freshness check, GI state names
   dincli_runner.py   safe subprocess wrapper around dincli
   deployment.py      refuses to mix two different DIN deployments
+  chain.py           asks an RPC node for the chain head (eth_blockNumber)
 tests/               unit tests (no chain, no RPC, no real subgraph)
 ```
 
@@ -211,7 +214,7 @@ tests/               unit tests (no chain, no RPC, no real subgraph)
 | `url()`, `indexed_network()`, `check_network()` | Read the settings. If a call names a network the subgraph doesn't index, skip it. |
 | `state_name()` | State number to name, or `unknown(n)` for a value newer than the copy. |
 | `query()` | POSTs the GraphQL. HTTP errors, bad JSON and GraphQL errors all become `SubgraphUnavailable`. |
-| `check_fresh()` | Reads `_meta.block.timestamp`; too old or missing raises. Returns the "indexed up to block N" note. |
+| `check_fresh()` | Reads `_meta.block`; too old by the clock, too far behind the chain head, or missing raises. Returns the "indexed up to block N, chain head M" note. |
 | `gi_state()` | One query for `_meta` plus the model's given or latest GI. A missing model or GI raises, so dincli can try. |
 | `list_models()` | Newest models with their latest GI and flags. |
 | `gi_participants()` | One query for registrations, batches, score commitments and local model submissions; counts the distinct auditors who committed, revealed and have recorded scores. |
@@ -236,6 +239,13 @@ tests/               unit tests (no chain, no RPC, no real subgraph)
 | `check()` | Runs the comparison once per network (cached) and raises `SubgraphUnavailable` on a mismatch. |
 | `_mismatch()` | The comparison. A subgraph failure propagates uncached, so it is retried on the next call. |
 
+### chain.py
+
+| Part | What it does |
+|---|---|
+| `rpc_url()` | `DIN_RPC_URL`, or the last `SEPOLIA_OP_DEVNET_RPC_URL` in the `.env` in `DIN_DINCLI_CWD` (the RPC dincli uses). |
+| `head_block()` | `eth_blockNumber` with a 5 s timeout. Any failure raises `ChainUnavailable` with the error type only, never the URL. |
+
 ## 6. Safety
 
 | Rule | How it is enforced |
@@ -249,13 +259,14 @@ tests/               unit tests (no chain, no RPC, no real subgraph)
 
 ## 7. Tests
 
-`uv run pytest` runs 32 unit tests. They replace `subprocess.run` and `httpx.post` with fakes, so they never touch a chain, an RPC endpoint or a real subgraph.
+`uv run pytest` runs 40 unit tests. They replace `subprocess.run` and `httpx.post` with fakes, so they never touch a chain, an RPC endpoint or a real subgraph.
 
 | File | Covers |
 |---|---|
 | `test_tools.py` | The dincli path builds the exact arguments; stdin closed and `COLUMNS=250` on every call; bad networks and negative IDs rejected; non-allow-listed commands refused; failures and timeouts become errors; a password prompt is reported, not answered; `DIN_DINCLI` and `DIN_DINCLI_CWD` are respected. |
 | `test_subgraph.py` | State names; fallback when the subgraph is down, returns GraphQL errors, hasn't indexed the GI, or is stale; `list_models`; missing block time is not trusted; `gi_participants` commit and reveal counts, partial dincli failure, all sources failing, and the "unknown, not zero" note. |
 | `test_deployment.py` | Same deployment uses the subgraph; a different one falls back and says why; `list_models` refuses on a mismatch; dincli runs once per network; no dincli or an empty subgraph can't contradict. |
+| `test_chain.py` | The RPC URL from `DIN_RPC_URL` or dincli's `.env` (last entry wins); `eth_blockNumber` parsing; RPC errors never show the URL; close to the head is fresh; far behind is stale even when the clock check passes; no RPC falls back to the time check and says so. |
 | `test_gi_states.py` | `GI_STATES` matches `DINShared.sol` on DevNet's develop branch (skipped when offline). |
 
 ## 8. Limits and roadmap

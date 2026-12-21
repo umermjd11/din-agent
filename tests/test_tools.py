@@ -104,3 +104,60 @@ def test_traceback_is_trimmed_to_cause(monkeypatch):
         dincli_runner.run("version")
     assert str(e.value).endswith("WARNING LOCAL_RPC_URL not found in .env\nValueError: no RPC URL")
     assert "main.py" not in str(e.value)
+
+
+LM_TABLE = """\
+✓ Model ID: 0
+     LM Submissions for GI 1
+┏━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━┓
+┃ Model Index ┃ Client ┃ Model CID ┃ Submitted At ┃ Eligible ┃ Evaluated ┃ Committed ┃ Revealed ┃ Approved ┃
+┡━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━┩
+│ 0           │ 0xC0   │ bafybeig  │ 2026-12-21   │ True     │ False     │ 2/3       │ 1/3      │ False    │
+│ 1           │ 0xC1   │ bafybeih  │ 2026-12-21   │ True     │ False     │ —         │ —        │ False    │
+└─────────────┴────────┴───────────┴──────────────┴──────────┴───────────┴───────────┴──────────┴──────────┘
+"""
+
+OLD_TABLE = """\
+✓ Model ID: 0
+     LM Submissions for GI 1
+┏━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━━┳━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━┓
+┃ Model Index ┃ Client ┃ Model CID ┃ Submitted At ┃ Eligible ┃ Evaluated ┃
+┡━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━━╇━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━┩
+│ 0           │ 0xC0   │ bafybeig  │ 2026-12-21   │ True     │ False     │
+└─────────────┴────────┴───────────┴──────────────┴──────────┴───────────┘
+"""
+
+
+def _fake_dincli(monkeypatch, lms_output):
+    """Fake every dincli read used by gi_participants; lms-evaluation returns the table."""
+    def fake_run(argv, **kw):
+        joined = " ".join(argv)
+        if "lms-evaluation show" in joined:
+            return FakeProc(lms_output)
+        if "auditor-batches" in joined:
+            return FakeProc("✓ Model ID: 0\nBatch 0: auditors 0xA1, 0xA2\n")
+        if "show-registered-aggregators" in joined:
+            return FakeProc("✓ Model ID: 0\n1 registered aggregator\n")
+        return FakeProc("✓ Model ID: 0\n3 registered auditors\n")
+
+    monkeypatch.setenv("DIN_SUBGRAPH_URL", "")
+    monkeypatch.delenv("DIN_SUBGRAPH_URL", raising=False)
+    monkeypatch.setattr(dincli_runner.shutil, "which", lambda _: "/bin/dincli")
+    monkeypatch.setattr(dincli_runner.subprocess, "run", fake_run)
+
+
+def test_gi_participants_reports_dincli_commit_reveal_counts(monkeypatch):
+    _fake_dincli(monkeypatch, LM_TABLE)
+    out = server.gi_participants(model_id=0, gi=1, network="sepolia_op_devnet")
+    assert "## Commit/reveal progress" in out
+    assert "model 0: 2/3 committed, 1/3 revealed" in out
+    assert "model 1: — committed, — revealed" in out
+    assert "does not mean no auditor has acted" in out
+    assert "unknown" not in out
+
+
+def test_gi_participants_says_unknown_on_old_dincli(monkeypatch):
+    _fake_dincli(monkeypatch, OLD_TABLE)
+    out = server.gi_participants(model_id=0, gi=1, network="sepolia_op_devnet")
+    assert "does not report commit/reveal counts" in out
+    assert "unknown here (not zero)" in out

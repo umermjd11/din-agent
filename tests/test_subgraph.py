@@ -166,7 +166,7 @@ def test_gi_participants_falls_back_to_dincli_sections(graph, monkeypatch):
     assert "## Registered auditors\ngi_auditors output" in out
     assert "## Not available\nLocal model submissions and evaluation: boom" in out
     assert "source: dincli (subgraph skipped: subgraph is stale" in out
-    assert "that is unknown here (not zero)" in out  # the AI must not read missing data as 0
+    assert "commit/reveal progress is unknown (not zero)" in out  # missing data must not read as 0
 
 
 def test_gi_participants_all_sources_fail(graph, monkeypatch):

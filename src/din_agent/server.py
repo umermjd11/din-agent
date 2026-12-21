@@ -37,6 +37,48 @@ def _network(network: str | None) -> str | None:
     return network
 
 
+def _table_cells(line: str) -> list[str]:
+    """Cells of one rich-table row: '│ a │ b │' -> ['a', 'b']."""
+    return [c.strip() for c in line.replace("┃", "│").strip().strip("│").split("│")]
+
+
+def _commit_reveal_progress(lms_output: str) -> str | None:
+    """Per-model Committed/Revealed counts from `lms-evaluation show` (DevNet PR #422).
+
+    Returns None when that dincli build predates the columns, so the caller can say
+    the progress is unknown instead of implying it is zero.
+    """
+    lines = lms_output.splitlines()
+    header = None
+    for line in lines:
+        if "│" in line or "┃" in line:
+            cells = _table_cells(line)
+            if {"Model Index", "Committed", "Revealed"} <= set(cells):
+                header = cells
+                break
+    if header is None:
+        return None
+
+    model_col = header.index("Model Index")
+    committed_col = header.index("Committed")
+    revealed_col = header.index("Revealed")
+    rows = []
+    for line in lines:
+        if not line.lstrip().startswith(("│", "┃")):
+            continue
+        cells = _table_cells(line)
+        if cells == header:
+            continue
+        if len(cells) == len(header):
+            rows.append(
+                f"  - model {cells[model_col]}: {cells[committed_col]} committed, "
+                f"{cells[revealed_col]} revealed"
+            )
+    if not rows:
+        return None
+    return "dincli reports these per model (committed/revealed of its batch's auditors):\n" + "\n".join(rows)
+
+
 def _call(command: str, args: list[str] | None = None, network: str | None = None) -> str:
     try:
         return dincli_runner.run(command, args, _network(network))
@@ -82,7 +124,7 @@ def gi_state(model_id: int, gi: int | None = None, network: str | None = None) -
 @server.tool(annotations=READ_ONLY)
 def gi_participants(model_id: int, gi: int | None = None, network: str | None = None) -> str:
     """Who is taking part in a training round (GI): registered aggregators and auditors,
-    the auditor batches and which auditors have submitted scores, and the clients'
+    the auditor batches, how far each model's commit/reveal has progressed, and the clients'
     submitted local models with their evaluation results. Leave gi empty for the latest
     round. Uses the subgraph when configured and fresh, otherwise dincli."""
     if model_id < 0 or (gi is not None and gi < 0):
@@ -97,6 +139,7 @@ def gi_participants(model_id: int, gi: int | None = None, network: str | None = 
 
     args = [str(model_id)] + (["--gi", str(gi)] if gi is not None else [])
     sections, errors, seen_context = [], [], set()
+    lms_out = None
     for command, title in [("gi_aggregators", "Registered aggregators"),
                            ("gi_auditors", "Registered auditors"),
                            ("auditor_batches", "Auditor batches"),
@@ -106,6 +149,8 @@ def gi_participants(model_id: int, gi: int | None = None, network: str | None = 
         except DincliError as e:
             errors.append(f"{title}: {e}")
             continue
+        if command == "lms_evaluation":
+            lms_out = out
         # Each command repeats the same context lines ("✓ Model ID: 0", contract
         # addresses, current GI). Keep each one only the first time it appears.
         lines = [l for l in out.splitlines() if not (l.startswith("✓ ") and l in seen_context)]
@@ -114,11 +159,16 @@ def gi_participants(model_id: int, gi: int | None = None, network: str | None = 
     if not sections:
         raise ToolError(f"subgraph: {reason}\ndincli: " + "\n".join(errors))
     body = "\n\n".join(sections + (["## Not available\n" + "\n".join(errors)] if errors else []))
-    note = ("## Limits of this source\n"
-            "Scoring is commit-reveal. dincli has no command that shows which auditors have "
-            "committed or revealed scores, so that is unknown here (not zero). A model's "
-            "Evaluated flag turns on only when its evaluation is finalized, so 'Evaluated = False' "
-            "does not mean no auditor has acted. The subgraph path reports commit and reveal counts.")
+    progress = _commit_reveal_progress(lms_out) if lms_out is not None else None
+    if progress is None:
+        progress = ("lms-evaluation did not run, so commit/reveal progress is unknown (not zero)."
+                    if lms_out is None else
+                    "this dincli build does not report commit/reveal counts (the subgraph path does), "
+                    "so progress is unknown here (not zero).")
+    note = ("## Commit/reveal progress\n"
+            f"{progress}\n"
+            "Evaluated turns on only when evaluation is finalized, so 'Evaluated = False' during "
+            "the commit/reveal window does not mean no auditor has acted.")
     return f"{body}\n\n{note}\n\nsource: dincli (subgraph skipped: {reason})"
 
 

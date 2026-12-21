@@ -52,7 +52,7 @@ def run(command: str, args: list[str] | None = None, network: str | None = None)
         # messages. dincli must never read them (e.g. as a wallet password prompt).
         proc = subprocess.run(
             argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT_S,
-            cwd=cwd, env=env,
+            cwd=cwd, env=env, check=False,
         )
     except subprocess.TimeoutExpired as e:
         raise DincliError(f"dincli {command} timed out after {TIMEOUT_S}s") from e

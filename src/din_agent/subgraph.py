@@ -219,8 +219,10 @@ def gi_participants(model_id: int, gi: int | None) -> str:
         f"Auditor batches: {len(batches)}",
         *[batch_line(b) for b in batches],
         "Scoring is commit-reveal: auditors first commit a hash of their scores, then reveal them.",
-        f"Auditors who committed scores: {len(committed_by)} of {len(auditors)}; "
-        f"revealed: {len(revealed_by)}; with recorded scores: {len(scored_by)}",
+        (
+            f"Auditors who committed scores: {len(committed_by)} of {len(auditors)}; "
+            f"revealed: {len(revealed_by)}; with recorded scores: {len(scored_by)}"
+        ),
         f"Local models submitted by clients: {len(submissions)}",
         *[f"  - model {s['modelIndex']} from {s['client']}: eligible={s['eligible']}, "
           f"approved={s['approved']}, final avg score={s['finalAvgScore']}" for s in submissions],

@@ -1,11 +1,10 @@
 import httpx
 import pytest
+from test_subgraph import meta
 
 from din_agent import chain, subgraph
 from din_agent.chain import ChainUnavailable
 from din_agent.subgraph import SubgraphUnavailable
-
-from test_subgraph import meta
 
 SECRET_URL = "https://rpc.example/v2/SECRET-KEY"
 

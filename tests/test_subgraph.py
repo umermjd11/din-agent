@@ -15,11 +15,11 @@ def graph(monkeypatch):
     monkeypatch.setenv("DIN_SUBGRAPH_URL", URL)
 
     class Fake:
-        reply: dict | Exception = {"data": {}}
-        sent: list[dict] = []
+        def __init__(self) -> None:
+            self.reply: dict | Exception = {"data": {}}
+            self.sent: list[dict] = []
 
     fake = Fake()
-    fake.sent = []
 
     def post(url, json, timeout):
         assert url == URL

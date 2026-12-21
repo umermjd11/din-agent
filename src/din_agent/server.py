@@ -113,7 +113,7 @@ def gi_participants(model_id: int, gi: int | None = None, network: str | None = 
         sections.append(f"## {title}\n" + "\n".join(lines))
     if not sections:
         raise ToolError(f"subgraph: {reason}\ndincli: " + "\n".join(errors))
-    body = "\n\n".join(sections + ([f"## Not available\n" + "\n".join(errors)] if errors else []))
+    body = "\n\n".join(sections + (["## Not available\n" + "\n".join(errors)] if errors else []))
     note = ("## Limits of this source\n"
             "Scoring is commit-reveal. dincli has no command that shows which auditors have "
             "committed or revealed scores, so that is unknown here (not zero). A model's "

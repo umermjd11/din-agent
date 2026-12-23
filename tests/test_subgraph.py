@@ -193,3 +193,105 @@ def test_named_network_uses_matching_subgraph(graph, monkeypatch):
     monkeypatch.setenv("DIN_SUBGRAPH_NETWORK", "sepolia_op_devnet")
     graph.reply = {"data": {"_meta": meta(), "models": [{"disabled": False, "globalIterations": [GI]}]}}
     assert "source: subgraph" in server.gi_state(model_id=0, network="sepolia_op_devnet")
+
+
+MY_ADDRESS = "0x00000000000000000000000000000000000000a1"
+OTHER_ADDRESS = "0x00000000000000000000000000000000000000b2"
+
+
+def test_my_status_reports_roles_batches_and_commit_reveal(graph):
+    graph.reply = {"data": {"_meta": meta(), "models": [{
+        "owner": MY_ADDRESS,
+        "globalIterations": [{
+            "gi": "2", "currentState": 20, "ended": False,
+            "aggregatorRegistrations": [{"validator": MY_ADDRESS}],
+            "auditorRegistrations": [{"auditor": MY_ADDRESS}],
+            "localModelSubmissions": [{"modelIndex": "3", "modelCID": "bafy-local",
+                                       "eligible": True, "approved": None, "finalAvgScore": None}],
+            "auditBatches": [{"batchId": "7", "auditors": [MY_ADDRESS],
+                              "scoreCommitments": [{"modelIndex": "0", "revealed": False},
+                                                   {"modelIndex": "1", "revealed": True}]}],
+            "tier1Batches": [{"batchId": "4", "aggregators": [MY_ADDRESS],
+                              "t1Submissions": []}],
+            "tier2Batches": [{"aggregators": [MY_ADDRESS],
+                              "t2Submissions": [{"aggregator": MY_ADDRESS}]}],
+            "t1AggregationCommitments": [{"tier1Batch": {"batchId": "4"}}],
+            "t2AggregationCommitments": [{"id": "commit-2"}],
+        }],
+    }]}}
+
+    out = server.my_status(address=MY_ADDRESS.upper().replace("0X", "0x"), model_id=5, gi=2)
+
+    assert "Roles: model owner, aggregator, auditor, client" in out
+    assert "Assigned audit batch(es): 7" in out
+    assert "Assigned T1 batch(es): 4; T2 batch(es): 0" in out
+    assert "Client submitted: yes (local model index(es): 3)" in out
+    assert "batch 7 model 0: committed, not revealed" in out
+    assert "batch 7 model 1: revealed" in out
+    assert "T1 batch 4: committed, not revealed" in out
+    assert "T2 batch 0: committed, revealed" in out
+    assert graph.sent[0]["variables"] == {
+        "modelId": "5", "gi": "2", "address": MY_ADDRESS.lower()
+    }
+
+
+def test_my_status_old_subgraph_marks_batch_membership_unavailable(graph, monkeypatch):
+    requests = []
+
+    def query(gql, variables=None):
+        requests.append(gql)
+        if "auditors" in gql or "aggregators" in gql:
+            raise SubgraphUnavailable('subgraph error: Cannot query field "auditors" on type "AuditBatch"')
+        return {
+            "_meta": meta(),
+            "models": [{
+                "owner": OTHER_ADDRESS,
+                "globalIterations": [{
+                    "gi": "1", "currentState": 15, "ended": False,
+                    "aggregatorRegistrations": [],
+                    "auditorRegistrations": [{"auditor": MY_ADDRESS}],
+                    "localModelSubmissions": [],
+                    "auditBatches": [{"batchId": "2", "scoreCommitments": [
+                        {"modelIndex": "0", "revealed": False}
+                    ]}],
+                    "t1AggregationCommitments": [],
+                    "t2AggregationCommitments": [],
+                }],
+            }],
+        }
+
+    monkeypatch.setattr(subgraph, "query", query)
+    out = subgraph.my_status(MY_ADDRESS, model_id=0, gi=None)
+
+    assert len(requests) == 2
+    assert "Roles: auditor" in out
+    assert "Assigned batch(es): unavailable" in out
+    assert "batch 2 model 0: committed, not revealed" in out
+
+
+def test_my_status_marks_missing_batch_assignment_as_unknown(graph):
+    graph.reply = {"data": {"_meta": meta(), "models": [{
+        "owner": OTHER_ADDRESS,
+        "globalIterations": [{
+            "gi": "1", "currentState": 13, "ended": False,
+            "aggregatorRegistrations": [],
+            "auditorRegistrations": [{"auditor": MY_ADDRESS}],
+            "localModelSubmissions": [],
+            "auditBatches": [{"batchId": "0", "auditors": None, "scoreCommitments": []}],
+            "tier1Batches": [{"batchId": "0", "aggregators": None, "t1Submissions": []}],
+            "tier2Batches": [],
+            "t1AggregationCommitments": [],
+            "t2AggregationCommitments": [],
+        }],
+    }]}}
+
+    out = server.my_status(address=MY_ADDRESS, model_id=0)
+
+    assert "Assigned audit batch: unknown" in out
+    assert "Assigned aggregation batch: unknown" in out
+
+
+def test_my_status_rejects_bad_address_before_query(graph):
+    with pytest.raises(Exception, match="20-byte"):
+        server.my_status(address="0xabc; query", model_id=0)
+    assert graph.sent == []

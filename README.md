@@ -31,7 +31,7 @@ din-agent has **no built-in LLM** and needs no API key. It works with whatever m
 
 ### Example
 
-What a session looks like. ✅ marks tools that exist today; 🔜 marks planned ones.
+What a session looks like. ✅ marks tools tested against DevNet; 🟡 marks implemented tools with an upstream dependency; 🔜 marks planned ones.
 
 > **You:** What's happening with model 0's training round?
 > **Assistant:** *(calls `gi_state` ✅)* Model 0 is in GI 1, state 15 `LMSevaluationStarted`: auditors are scoring the clients' submitted local models. The round hasn't ended. *(Real output from a DevNet 2.0-candidate test deployment on OP Sepolia, 16 Dec 2026. The subgraph was hours behind, so din-agent skipped it and read the chain through `dincli`.)*
@@ -52,10 +52,13 @@ What a session looks like. ✅ marks tools that exist today; 🔜 marks planned 
 | `gi_state` | State of a model's training round (global iteration, GI): its phase and whether it has ended | Subgraph, falling back to `dincli task gi show-state` | ✅ subgraph; ✅ `dincli` fallback (DevNet PR #418 merged) |
 | `gi_participants` | Who's in a round: registered aggregators and auditors, auditor batches, how many auditors have committed and revealed scores (commit-reveal), and the clients' local models with their evaluation results | Subgraph, falling back to 4 `dincli model-owner … show` commands (read-only, so they work for anyone, not just the model owner) | ✅ both paths (`dincli` with PR #418 and commit/reveal counts with PR #422, both merged) |
 | `list_models` | Registered models, newest first, with each one's latest round | Subgraph | ✅ |
+| `my_status` | A wallet's model/GI roles, local-model submissions, audit score commits/reveals, and T1/T2 aggregation commits/reveals | Subgraph | 🟡 implemented; assigned batches require the pending DevNet subgraph update |
 | `din_contracts` | DIN platform contract addresses | `dincli system din-info` | ✅ (DevNet PR #418 merged) |
 | `dincli_version` | Installed `dincli` version | `dincli version` | ✅ |
 
-Status key: ✅ tested live against the DevNet 2.0 candidate on OP Sepolia (16 Dec 2026)
+Status key: ✅ tested live against the DevNet 2.0 candidate on OP Sepolia (16 Dec 2026); 🟡 implemented, but not live-tested until its upstream schema change is deployed
+
+`my_status` uses the address fields already indexed by the subgraph for model owner/client and GI registrations, plus score/aggregation commit-reveal records. The current DevNet subgraph does not index who was assigned to auditor, T1, or T2 batches; until [InfiniteZeroFoundation/DevNet#453](https://github.com/InfiniteZeroFoundation/DevNet/pull/453) is merged and deployed (tracked by [InfiniteZeroFoundation/DevNet#452](https://github.com/InfiniteZeroFoundation/DevNet/issues/452)), `my_status` explicitly reports batch assignments as unavailable rather than inferring them from registrations.
 
 ### Where the data comes from
 
@@ -93,7 +96,7 @@ uvx --from git+https://github.com/umermjd11/din-agent din-agent
 ```bash
 git clone https://github.com/umermjd11/din-agent && cd din-agent
 uv sync
-uv run pytest        # 47 tests; 5 live tests are deselected by default; one fetches DevNet's DINShared.sol
+uv run pytest        # 51 tests; 5 live tests are deselected by default; one fetches DevNet's DINShared.sol
                      # to check the GI state names (set DIN_DEVNET_SHARED_SOL to a local copy)
 uv run python evals/fail_closed.py   # offline 5-case fail-closed eval
 uv run pytest -m live                # opt-in live smoke tests (needs DIN_SUBGRAPH_URL and/or DIN_DINCLI)

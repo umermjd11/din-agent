@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: din-agent-config
+  namespace: din-agent
+data:
+  DIN_AGENT_TRANSPORT: streamable-http
+  DIN_AGENT_HOST: 0.0.0.0
+  DIN_AGENT_PORT: "8080"
+  DIN_AGENT_ALLOWED_HOSTS: mcp.example.com
+  DIN_AGENT_ALLOWED_ORIGINS: https://mcp.example.com
+  DIN_SUBGRAPH_URL: https://api.studio.thegraph.com/query/REPLACE_ME/din-protocol/version/latest
+  DIN_SUBGRAPH_NETWORK: sepolia_op_devnet
+  DIN_SUBGRAPH_MAX_LAG_S: "600"
+  DIN_SUBGRAPH_MAX_LAG_BLOCKS: "300"

@@ -1,0 +1,74 @@
+name: Publish and deploy remote MCP
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy the image to the preconfigured Kubernetes cluster
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: remote-mcp-deploy
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build and publish image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          IMAGE_NAME="ghcr.io/$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker build --tag "$IMAGE_NAME:$GITHUB_SHA" .
+          docker push "$IMAGE_NAME:$GITHUB_SHA"
+          echo "image=$IMAGE_NAME:$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    if: inputs.deploy && github.ref == 'refs/heads/master'
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: Azure/setup-kubectl@3e0aec4d80787158d308d7b364cb1b702e7feb7f # v4.0.0
+
+      - name: Configure cluster access
+        env:
+          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
+        run: |
+          test -n "$KUBECONFIG_B64" || {
+            echo "KUBECONFIG_B64 must be configured to deploy." >&2
+            exit 1
+          }
+          printf '%s' "$KUBECONFIG_B64" | base64 --decode > "$RUNNER_TEMP/kubeconfig"
+          chmod 600 "$RUNNER_TEMP/kubeconfig"
+          echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
+
+      - name: Apply Kubernetes resources
+        env:
+          IMAGE: ${{ needs.publish.outputs.image }}
+        run: |
+          kubectl apply -k deploy/kubernetes
+          kubectl -n din-agent set image deployment/din-agent "din-agent=$IMAGE"
+          kubectl -n din-agent rollout status deployment/din-agent --timeout=5m
+
+      - name: Remove cluster credentials
+        if: always()
+        run: rm -f "$RUNNER_TEMP/kubeconfig"

@@ -35,3 +35,6 @@ jobs:
 
       - name: Test
         run: uv run pytest -q
+
+      - name: Build container
+        run: docker build --tag din-agent:test .

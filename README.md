@@ -81,6 +81,9 @@ Every answer says which source it came from. A subgraph answer also says which b
 3. **Act:** register, stake, submit a model. The assistant proposes the exact `dincli` command, you confirm it, and `dincli` signs with your wallet. din-agent never holds keys.
 4. **Remote:** an HTTP transport with authentication, deployed to the cloud, so you can connect without a local install.
 
+Remote Streamable HTTP, Docker, and Kubernetes deployment scaffolding are available; see
+the [remote deployment guide](docs/remote.md). Cloud infrastructure is not provisioned by this repo.
+
 ## Setup
 
 Requires Python 3.12+, [uv](https://docs.astral.sh/uv/) and, for the `dincli` tools, `dincli` on your `PATH`.

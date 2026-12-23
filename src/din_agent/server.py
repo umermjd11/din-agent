@@ -10,13 +10,15 @@ Data source priority for reads:
 Writes (later) will go through dincli only.
 """
 
+import os
 import re
 
+import uvicorn
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
-from din_agent import deployment, dincli_runner, subgraph
+from din_agent import deployment, dincli_runner, http_transport, subgraph
 from din_agent.dincli_runner import DincliError
 from din_agent.subgraph import SubgraphUnavailable
 
@@ -207,7 +209,39 @@ def my_status(
 
 
 def main() -> None:
-    server.run()  # stdio transport: the MCP client starts this process
+    transport = os.environ.get("DIN_AGENT_TRANSPORT", "stdio")
+    if transport == "stdio":
+        server.run(transport="stdio")
+        return
+    if transport != "streamable-http":
+        raise RuntimeError("DIN_AGENT_TRANSPORT must be 'stdio' or 'streamable-http'")
+
+    host = os.environ.get("DIN_AGENT_HOST", "127.0.0.1")
+    allowed_hosts = [
+        value.strip()
+        for value in os.environ.get("DIN_AGENT_ALLOWED_HOSTS", "").split(",")
+        if value.strip()
+    ]
+    allowed_origins = [
+        value.strip()
+        for value in os.environ.get("DIN_AGENT_ALLOWED_ORIGINS", "").split(",")
+        if value.strip()
+    ]
+    try:
+        port = int(os.environ.get("DIN_AGENT_PORT", "8080"))
+    except ValueError as e:
+        raise RuntimeError("DIN_AGENT_PORT must be an integer") from e
+    if not 1 <= port <= 65535:
+        raise RuntimeError("DIN_AGENT_PORT must be between 1 and 65535")
+
+    app = http_transport.create_http_app(
+        server,
+        os.environ.get("DIN_AGENT_BEARER_TOKEN", ""),
+        host,
+        allowed_hosts,
+        allowed_origins,
+    )
+    uvicorn.run(app, host=host, port=port, log_level="info")
 
 
 if __name__ == "__main__":

@@ -10,6 +10,8 @@ Data source priority for reads:
 Writes (later) will go through dincli only.
 """
 
+import re
+
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
@@ -183,6 +185,25 @@ def list_models(limit: int = 20) -> str:
         return subgraph.list_models(limit)
     except SubgraphUnavailable as e:
         raise ToolError(f"list_models needs the subgraph: {e}") from e
+
+
+@server.tool(annotations=READ_ONLY)
+def my_status(
+    address: str, model_id: int, gi: int | None = None, network: str | None = None
+) -> str:
+    """Show an address's roles, batch assignments, submissions, and commit/reveal state
+    for a model's GI. Leave gi empty for the latest round. Needs the subgraph."""
+    if not re.fullmatch(r"0x[0-9a-fA-F]{40}", address.strip()):
+        raise ToolError("address must be a 20-byte 0x-prefixed hexadecimal address")
+    if model_id < 0 or (gi is not None and gi < 0):
+        raise ToolError("model_id and gi must be non-negative integers")
+    network = _network(network)
+    try:
+        subgraph.check_network(network)
+        deployment.check(network or subgraph.indexed_network())
+        return subgraph.my_status(address.strip().lower(), model_id, gi)
+    except SubgraphUnavailable as e:
+        raise ToolError(f"my_status needs the subgraph: {e}") from e
 
 
 def main() -> None:

@@ -229,3 +229,186 @@ def gi_participants(model_id: int, gi: int | None) -> str:
         f"source: subgraph, {fresh}",
     ]
     return "\n".join(lines)
+
+
+def my_status(address: str, model_id: int, gi: int | None) -> str:
+    """Show one address's roles, batch assignments, submissions, and commit/reveal state."""
+    address = address.lower()
+    latest = "orderBy: gi, orderDirection: desc, first: 1"
+    gi_filter = "where: {gi: $gi}" if gi is not None else latest
+    gi_type = ", $gi: BigInt!" if gi is not None else ""
+
+    def fetch(include_batch_members: bool) -> tuple[dict, str]:
+        auditor_members = "auditors" if include_batch_members else ""
+        aggregator_members = "aggregators" if include_batch_members else ""
+        gql = f"""query($modelId: BigInt!, $address: Bytes!{gi_type}) {{
+          _meta {{ block {{ number timestamp }} }}
+          models(where: {{modelId: $modelId}}) {{
+            owner
+            globalIterations({gi_filter}) {{
+              gi currentState ended
+              aggregatorRegistrations(where: {{validator: $address}}) {{ validator }}
+              auditorRegistrations(where: {{auditor: $address}}) {{ auditor }}
+              localModelSubmissions(where: {{client: $address}}) {{
+                modelIndex modelCID eligible approved finalAvgScore
+              }}
+              auditBatches(first: 1000, orderBy: batchId) {{
+                batchId {auditor_members}
+                scoreCommitments(where: {{auditor: $address}}) {{ modelIndex revealed }}
+              }}
+              tier1Batches(first: 1000, orderBy: batchId) {{
+                batchId {aggregator_members}
+                t1Submissions(where: {{aggregator: $address}}) {{ aggregator }}
+              }}
+              tier2Batches(first: 1000) {{
+                {aggregator_members}
+                t2Submissions(where: {{aggregator: $address}}) {{ aggregator }}
+              }}
+              t1AggregationCommitments(where: {{aggregator: $address}}) {{
+                tier1Batch {{ batchId }}
+              }}
+              t2AggregationCommitments(where: {{aggregator: $address}}) {{ id }}
+            }}
+          }}
+        }}"""
+        variables = {"modelId": str(model_id), "address": address} | (
+            {"gi": str(gi)} if gi is not None else {}
+        )
+        data = query(gql, variables)
+        return data, check_fresh(data)
+
+    try:
+        data, fresh = fetch(True)
+        batch_data_available = True
+    except SubgraphUnavailable as e:
+        # Older DevNet subgraphs have the registration and submission entities but
+        # not the batch-member fields. Keep the useful status and say that assignments
+        # cannot be determined instead of treating the missing fields as empty.
+        if "Cannot query field" not in str(e) or not any(
+            field in str(e) for field in ('"auditors"', '"aggregators"')
+        ):
+            raise
+        data, fresh = fetch(False)
+        batch_data_available = False
+
+    models = data.get("models") or []
+    if not models:
+        raise SubgraphUnavailable(f"model {model_id} not found in the subgraph")
+    model = models[0]
+    gis = model.get("globalIterations") or []
+    if not gis:
+        raise SubgraphUnavailable(f"no GI {'' if gi is None else gi} indexed for model {model_id}")
+    iteration = gis[0]
+
+    def has_address(values: list[dict], field: str) -> bool:
+        return any((value.get(field) or "").lower() == address for value in values)
+
+    aggregator_registered = has_address(iteration.get("aggregatorRegistrations") or [], "validator")
+    auditor_registered = has_address(iteration.get("auditorRegistrations") or [], "auditor")
+    owner = (model.get("owner") or "").lower() == address
+    submissions = iteration.get("localModelSubmissions") or []
+    audit_batches = iteration.get("auditBatches") or []
+    t1_batches = iteration.get("tier1Batches") or []
+    t2_batches = iteration.get("tier2Batches") or []
+    audit_commits = [
+        (b, c) for b in audit_batches for c in b.get("scoreCommitments") or []
+    ]
+    t1_committed = {
+        str((c.get("tier1Batch") or {}).get("batchId"))
+        for c in iteration.get("t1AggregationCommitments") or []
+    }
+    t2_committed = bool(iteration.get("t2AggregationCommitments"))
+    audit_assignments = [
+        b for b in audit_batches
+        if any((member or "").lower() == address for member in (b.get("auditors") or []))
+    ]
+    t1_assignments = [
+        b for b in t1_batches
+        if any((member or "").lower() == address for member in (b.get("aggregators") or []))
+    ]
+    t2_assignments = [
+        b for b in t2_batches
+        if any((member or "").lower() == address for member in (b.get("aggregators") or []))
+    ]
+
+    roles = []
+    if owner:
+        roles.append("model owner")
+    if aggregator_registered or t1_assignments or t2_assignments or t1_committed or t2_committed:
+        roles.append("aggregator")
+    if auditor_registered or audit_assignments or audit_commits:
+        roles.append("auditor")
+    if submissions:
+        roles.append("client")
+
+    lines = [
+        (
+            f"Address {address}, model {model_id}, GI {iteration['gi']} "
+            f"(state {iteration['currentState']} = {state_name(int(iteration['currentState']))})"
+        ),
+        f"Roles: {', '.join(roles) if roles else 'none recorded'}",
+        f"Model owner: {'yes' if owner else 'no'}",
+        f"Aggregator registered: {'yes' if aggregator_registered else 'no'}",
+        f"Auditor registered: {'yes' if auditor_registered else 'no'}",
+    ]
+
+    if batch_data_available:
+        if any(b.get("auditors") is None for b in audit_batches):
+            lines.append("Assigned audit batch: unknown (batch membership was not indexed)")
+        else:
+            ids = ", ".join(str(b["batchId"]) for b in audit_assignments) or "none"
+            lines.append(f"Assigned audit batch(es): {ids}")
+        if any(b.get("aggregators") is None for b in [*t1_batches, *t2_batches]):
+            lines.append("Assigned aggregation batch: unknown (batch membership was not indexed)")
+        else:
+            t1_ids = ", ".join(str(b["batchId"]) for b in t1_assignments) or "none"
+            t2_ids = ", ".join(str(b.get("batchId", 0)) for b in t2_assignments) or "none"
+            lines.append(f"Assigned T1 batch(es): {t1_ids}; T2 batch(es): {t2_ids}")
+    else:
+        lines.append("Assigned batch(es): unavailable (DevNet subgraph does not index batch membership)")
+
+    lines.append(
+        "Client submitted: "
+        + ("yes (local model index(es): " + ", ".join(str(s["modelIndex"]) for s in submissions) + ")"
+           if submissions else "no")
+    )
+    audit_progress = [
+        f"batch {b['batchId']} model {c['modelIndex']}: "
+        f"{'revealed' if c['revealed'] else 'committed, not revealed'}"
+        for b, c in audit_commits
+    ]
+    lines.append(
+        "Audit score commit/reveal: "
+        + ("; ".join(audit_progress) if audit_progress else "no commitment recorded")
+    )
+    t1_progress = []
+    t1_activity = t1_assignments if batch_data_available else t1_batches
+    for batch in t1_activity:
+        batch_id = str(batch["batchId"])
+        revealed = bool(batch.get("t1Submissions"))
+        t1_progress.append(
+            f"T1 batch {batch_id}: "
+            f"{'committed' if batch_id in t1_committed else 'not committed'}, "
+            f"{'revealed' if revealed else 'not revealed'}"
+        )
+    t2_progress = [
+        "T2 batch 0: "
+        + ("committed" if t2_committed else "not committed")
+        + (", revealed" if batch.get("t2Submissions") else ", not revealed")
+        for batch in (t2_assignments if batch_data_available else t2_batches)
+    ]
+    agg_progress = t1_progress + t2_progress
+    lines.append(
+        "Aggregation commit/reveal: "
+        + (
+            "; ".join(agg_progress)
+            if agg_progress
+            else (
+                "batch assignment unavailable; no activity observed"
+                if not batch_data_available
+                else "no assigned aggregation batch"
+            )
+        )
+    )
+    lines.append(f"source: subgraph, {fresh}")
+    return "\n".join(lines)

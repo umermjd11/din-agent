@@ -93,17 +93,19 @@ uvx --from git+https://github.com/umermjd11/din-agent din-agent
 ```bash
 git clone https://github.com/umermjd11/din-agent && cd din-agent
 uv sync
-uv run pytest        # 47 tests; 5 live tests are deselected by default; one fetches DevNet's DINShared.sol
+uv run pytest        # 52 tests; 5 live tests are deselected by default; one fetches DevNet's DINShared.sol
                      # to check the GI state names (set DIN_DEVNET_SHARED_SOL to a local copy)
 uv run python evals/fail_closed.py   # offline 5-case fail-closed eval
-uv run pytest -m live                # opt-in live smoke tests (needs DIN_SUBGRAPH_URL and/or DIN_DINCLI)
+uv run pytest -m live                # opt-in live smoke tests (needs DIN_SUBGRAPH_URL or DIN_SUBGRAPH_LIVE_URL, and/or DIN_DINCLI)
 ```
 
 ### Configure
 
 | Variable | Needed for | Example |
 |---|---|---|
-| `DIN_SUBGRAPH_URL` | `list_models`, and the fast path of `gi_state` | `http://localhost:8000/subgraphs/name/din-protocol` (local graph-node from DevNet's `subgraph/`) |
+| `DIN_SUBGRAPH_TARGET` | Which subgraph endpoint to use: `local` (default) or `live`. Invalid values fail closed and skip the subgraph | `local` |
+| `DIN_SUBGRAPH_URL` | Local subgraph endpoint (used when `DIN_SUBGRAPH_TARGET` is unset or `local`) | `http://localhost:8000/subgraphs/name/din-protocol` (local graph-node from DevNet's `subgraph/`) |
+| `DIN_SUBGRAPH_LIVE_URL` | Live/hosted subgraph endpoint (used when `DIN_SUBGRAPH_TARGET=live`; never falls back to `DIN_SUBGRAPH_URL`) | `https://api.studio.thegraph.com/query/<id>/<slug>/<version>` |
 | `DIN_SUBGRAPH_NETWORK` | Which network the subgraph indexes. When a tool call names a network, the subgraph is used only if it matches; otherwise din-agent reads through `dincli` | `sepolia_op_devnet` |
 | `DIN_SUBGRAPH_MAX_LAG_S` | How old subgraph data may be before it's skipped (default `600`) | `600` |
 | `DIN_SUBGRAPH_MAX_LAG_BLOCKS` | How many blocks the subgraph may trail the chain head (default `300`, about 10 minutes on OP Sepolia) | `300` |
@@ -128,6 +130,7 @@ claude mcp add din-agent --scope user \
 If you cloned the repo locally, replace the last line with `-- uv --directory /path/to/din-agent run din-agent`.
 
 - `DIN_SUBGRAPH_URL` is optional. Leave it out if you don't run a subgraph, and din-agent will use `dincli` only.
+- To connect to a live hosted subgraph instead of local, set `--env DIN_SUBGRAPH_TARGET=live --env DIN_SUBGRAPH_LIVE_URL=https://api.studio.thegraph.com/query/<id>/<slug>/<version>`.
 - `DIN_DINCLI_CWD` should be the folder holding your `dincli` `.env`, the one with your RPC URL.
 - Add `--env DIN_DINCLI=/path/to/dincli` if the `dincli` you want isn't the one on your `PATH`.
 

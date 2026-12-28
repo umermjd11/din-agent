@@ -1,8 +1,9 @@
 """Read DIN protocol data from the DevNet subgraph (The Graph), when one is configured.
 
-Same opt-in rule as dincli's `dinrep` commands: set DIN_SUBGRAPH_URL, with no
-default. A subgraph indexes one deployment and queries carry no network filter,
-so a guessed default could silently answer for the wrong chain.
+Same opt-in rule as dincli's `dinrep` commands: set DIN_SUBGRAPH_URL (for the
+default `local` target) or DIN_SUBGRAPH_LIVE_URL (with DIN_SUBGRAPH_TARGET=live),
+with no default URL. A subgraph indexes one deployment and queries carry no
+network filter, so a guessed default could silently answer for the wrong chain.
 """
 
 import os
@@ -39,8 +40,31 @@ class SubgraphUnavailable(RuntimeError):
     """No subgraph configured, or the query failed. Callers may fall back to dincli."""
 
 
+_TARGET_ENV = {
+    "local": "DIN_SUBGRAPH_URL",
+    "live": "DIN_SUBGRAPH_LIVE_URL",
+}
+
+
+def target() -> str:
+    """Active subgraph target from DIN_SUBGRAPH_TARGET ('local' or 'live'; default 'local')."""
+    raw = os.environ.get("DIN_SUBGRAPH_TARGET", "").strip().lower()
+    if not raw:
+        return "local"
+    if raw not in _TARGET_ENV:
+        raise SubgraphUnavailable(
+            f"unknown DIN_SUBGRAPH_TARGET {raw!r}; use 'local' or 'live'"
+        )
+    return raw
+
+
+def url_env_name() -> str:
+    """Environment variable holding the active target's subgraph endpoint URL."""
+    return _TARGET_ENV[target()]
+
+
 def url() -> str | None:
-    return os.environ.get("DIN_SUBGRAPH_URL", "").strip() or None
+    return os.environ.get(url_env_name(), "").strip() or None
 
 
 def indexed_network() -> str | None:
@@ -65,9 +89,10 @@ def state_name(value: int) -> str:
 
 
 def query(gql: str, variables: dict | None = None) -> dict:
-    endpoint = url()
+    env_name = url_env_name()
+    endpoint = os.environ.get(env_name, "").strip() or None
     if endpoint is None:
-        raise SubgraphUnavailable("DIN_SUBGRAPH_URL is not set")
+        raise SubgraphUnavailable(f"{env_name} is not set")
     try:
         resp = httpx.post(endpoint, json={"query": gql, "variables": variables or {}},
                           timeout=TIMEOUT_S)
@@ -120,6 +145,7 @@ def gi_state(model_id: int, gi: int | None) -> str:
       models(where: {{modelId: $modelId}}) {{ disabled globalIterations({gi_filter}) {{ {_GI_FIELDS} }} }}
     }}"""
     variables = {"modelId": str(model_id)} | ({"gi": str(gi)} if gi is not None else {})
+    active = target()
     data = query(gql, variables)
     fresh = check_fresh(data)
 
@@ -138,11 +164,12 @@ def gi_state(model_id: int, gi: int | None) -> str:
     ]
     if models[0].get("disabled"):
         lines.append("note: this model is disabled (no new GIs can start)")
-    lines.append(f"source: subgraph, {fresh}")
+    lines.append(f"source: subgraph ({active}), {fresh}")
     return "\n".join(lines)
 
 
 def list_models(limit: int = 20) -> str:
+    active = target()
     data = query(
         """query($first: Int!) {
           _meta { block { number timestamp } }
@@ -156,14 +183,14 @@ def list_models(limit: int = 20) -> str:
     fresh = check_fresh(data)
     models = data.get("models") or []
     if not models:
-        return f"No models registered (source: subgraph, {fresh})."
+        return f"No models registered (source: subgraph ({active}), {fresh})."
     rows = []
     for m in models:
         last = (m.get("globalIterations") or [None])[0]
         gi = f"GI {last['gi']} {state_name(int(last['currentState']))}" if last else "no GI yet"
         flags = ", ".join(f for f, on in [("open-source", m["isOpenSource"]), ("disabled", m["disabled"])] if on)
         rows.append(f"- model {m['modelId']} (owner {m['owner']}{', ' + flags if flags else ''}): {gi}")
-    return "\n".join(rows + [f"source: subgraph, {fresh}"])
+    return "\n".join(rows + [f"source: subgraph ({active}), {fresh}"])
 
 
 def gi_participants(model_id: int, gi: int | None) -> str:
@@ -186,6 +213,7 @@ def gi_participants(model_id: int, gi: int | None) -> str:
       }} }}
     }}"""
     variables = {"modelId": str(model_id)} | ({"gi": str(gi)} if gi is not None else {})
+    active = target()
     data = query(gql, variables)
     fresh = check_fresh(data)
 
@@ -226,6 +254,6 @@ def gi_participants(model_id: int, gi: int | None) -> str:
         f"Local models submitted by clients: {len(submissions)}",
         *[f"  - model {s['modelIndex']} from {s['client']}: eligible={s['eligible']}, "
           f"approved={s['approved']}, final avg score={s['finalAvgScore']}" for s in submissions],
-        f"source: subgraph, {fresh}",
+        f"source: subgraph ({active}), {fresh}",
     ]
     return "\n".join(lines)

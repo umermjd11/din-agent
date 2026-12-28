@@ -4,6 +4,8 @@ Excluded from the default pytest run (`pyproject.toml` sets `-m 'not live'`).
 Run them with:
 
     DIN_SUBGRAPH_URL=... DIN_SUBGRAPH_NETWORK=... DIN_DINCLI=... \\
+    # or live:
+    DIN_SUBGRAPH_TARGET=live DIN_SUBGRAPH_LIVE_URL=... DIN_SUBGRAPH_NETWORK=... \\
         uv run pytest -m live
 
 Needs DIN_SUBGRAPH_URL and/or DIN_DINCLI. Optional: DIN_LIVE_MODEL_ID (default 0),
@@ -17,7 +19,7 @@ import shutil
 
 import pytest
 
-from din_agent import server
+from din_agent import server, subgraph
 
 pytestmark = pytest.mark.live
 
@@ -26,10 +28,17 @@ def _env(name: str) -> str | None:
     return os.environ.get(name, "").strip() or None
 
 
+def _subgraph_url() -> str | None:
+    try:
+        return subgraph.url()
+    except subgraph.SubgraphUnavailable:
+        return None
+
+
 @pytest.fixture(autouse=True)
 def _requires_live_env():
-    if _env("DIN_SUBGRAPH_URL") is None and _env("DIN_DINCLI") is None:
-        pytest.skip("live tests need DIN_SUBGRAPH_URL and/or DIN_DINCLI")
+    if _subgraph_url() is None and _env("DIN_DINCLI") is None:
+        pytest.skip("live tests need DIN_SUBGRAPH_URL / DIN_SUBGRAPH_LIVE_URL and/or DIN_DINCLI")
 
 
 def _network() -> str | None:
@@ -92,8 +101,8 @@ def test_live_gi_participants():
 
 
 def test_live_list_models():
-    if _env("DIN_SUBGRAPH_URL") is None:
-        pytest.skip("list_models needs DIN_SUBGRAPH_URL")
+    if _subgraph_url() is None:
+        pytest.skip("list_models needs a configured subgraph URL for the active target")
     try:
         out = server.list_models(limit=5)
     except Exception as e:
@@ -101,5 +110,5 @@ def test_live_list_models():
             pytest.skip(f"subgraph not usable for a live check: {e}")
         raise
     assert out.strip()
-    assert re.search(r"source: subgraph, indexed up to block \d+", out), out
+    assert re.search(r"source: subgraph \((?:local|live)\), indexed up to block \d+", out), out
     assert "model " in out or "No models registered" in out

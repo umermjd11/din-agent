@@ -45,7 +45,7 @@ def test_gi_state_from_subgraph_names_the_state(graph):
                             "models": [{"disabled": False, "globalIterations": [GI]}]}}
     out = server.gi_state(model_id=0)
     assert "Model 0, GI 1: state 9 = DINauditorsRegistrationClosed" in out
-    assert "source: subgraph, indexed up to block 123" in out
+    assert "source: subgraph (local), indexed up to block 123" in out
     assert graph.sent[0]["variables"] == {"modelId": "0"}
 
 
@@ -79,7 +79,7 @@ def test_list_models(graph):
     out = server.list_models(limit=5)
     assert "- model 0 (owner 0xabc, open-source): GI 1 GIended" in out
     assert "- model 1 (owner 0xdef, disabled): no GI yet" in out
-    assert "source: subgraph, indexed up to block 123" in out
+    assert "source: subgraph (local), indexed up to block 123" in out
     assert graph.sent[0]["variables"] == {"first": 5}
 
 
@@ -193,3 +193,51 @@ def test_named_network_uses_matching_subgraph(graph, monkeypatch):
     monkeypatch.setenv("DIN_SUBGRAPH_NETWORK", "sepolia_op_devnet")
     graph.reply = {"data": {"_meta": meta(), "models": [{"disabled": False, "globalIterations": [GI]}]}}
     assert "source: subgraph" in server.gi_state(model_id=0, network="sepolia_op_devnet")
+
+
+def test_default_subgraph_target_is_local(monkeypatch):
+    monkeypatch.delenv("DIN_SUBGRAPH_TARGET", raising=False)
+    monkeypatch.setenv("DIN_SUBGRAPH_URL", URL)
+    monkeypatch.setenv("DIN_SUBGRAPH_LIVE_URL", "https://live.test/query")
+    assert subgraph.target() == "local"
+    assert subgraph.url_env_name() == "DIN_SUBGRAPH_URL"
+    assert subgraph.url() == URL
+
+
+def test_live_target_uses_live_url_and_labels_source(monkeypatch):
+    live_url = "https://live.test/subgraphs/din-devnet"
+    monkeypatch.setenv("DIN_SUBGRAPH_TARGET", " LIVE ")
+    monkeypatch.setenv("DIN_SUBGRAPH_URL", URL)
+    monkeypatch.setenv("DIN_SUBGRAPH_LIVE_URL", live_url)
+    seen = []
+
+    def post(url, json, timeout):
+        seen.append(url)
+        reply = {"data": {"_meta": meta(), "models": [{"disabled": False, "globalIterations": [GI]}]}}
+        return httpx.Response(200, json=reply, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(subgraph.httpx, "post", post)
+    out = server.gi_state(model_id=0)
+    assert seen == [live_url]
+    assert "source: subgraph (live), indexed up to block 123" in out
+
+
+def test_live_target_without_live_url_does_not_fall_back_to_local(monkeypatch):
+    monkeypatch.setenv("DIN_SUBGRAPH_TARGET", "live")
+    monkeypatch.setenv("DIN_SUBGRAPH_URL", URL)
+    monkeypatch.delenv("DIN_SUBGRAPH_LIVE_URL", raising=False)
+    monkeypatch.setattr(server.dincli_runner, "run", lambda *a: "GI 1: from dincli")
+    out = server.gi_state(model_id=0)
+    assert out.startswith("GI 1: from dincli")
+    assert "DIN_SUBGRAPH_LIVE_URL is not set" in out
+
+
+def test_unknown_subgraph_target_fails_closed(monkeypatch):
+    monkeypatch.setenv("DIN_SUBGRAPH_TARGET", "staging")
+    monkeypatch.setenv("DIN_SUBGRAPH_URL", URL)
+    monkeypatch.setattr(server.dincli_runner, "run", lambda *a: "GI 1: from dincli")
+    out = server.gi_state(model_id=0)
+    assert out.startswith("GI 1: from dincli")
+    assert "unknown DIN_SUBGRAPH_TARGET 'staging'" in out
+    with pytest.raises(Exception, match="unknown DIN_SUBGRAPH_TARGET 'staging'"):
+        server.list_models()

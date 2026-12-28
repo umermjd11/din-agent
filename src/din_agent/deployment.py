@@ -22,9 +22,9 @@ from din_agent.subgraph import SubgraphUnavailable
 # din-info lines whose addresses the subgraph can also see.
 _DINCLI_ROLES = re.compile(r"^(Coordinator|Staking Contract|Registry):\s*(0x[0-9a-fA-F]{40})\s*$", re.MULTILINE)
 
-# network -> None (checked: match, or could not be checked) or the mismatch reason.
-# One check per server process: the MCP client restarts the server each session.
-_cache: dict[str | None, str | None] = {}
+# (endpoint, network) -> None (checked: match, or could not be checked) or mismatch reason.
+# Keyed by endpoint so switching between local and live subgraphs never reuses stale results.
+_cache: dict[tuple[str, str | None], str | None] = {}
 
 
 def subgraph_addresses() -> set[str]:
@@ -46,13 +46,18 @@ def check(network: str | None) -> None:
     the one dincli (the fallback, and later the write path) uses on this network.
     Passes when they match, and also when it can't tell (no dincli, or nothing
     indexed yet): then there is no second source to contradict the subgraph."""
-    if network not in _cache:
-        _cache[network] = _mismatch(network)
-    if _cache[network]:
-        raise SubgraphUnavailable(_cache[network])
+    env_name = subgraph.url_env_name()
+    endpoint = subgraph.url()
+    if endpoint is None:
+        raise SubgraphUnavailable(f"{env_name} is not set")
+    key = (endpoint, network)
+    if key not in _cache:
+        _cache[key] = _mismatch(network, env_name)
+    if _cache[key]:
+        raise SubgraphUnavailable(_cache[key])
 
 
-def _mismatch(network: str | None) -> str | None:
+def _mismatch(network: str | None, env_name: str) -> str | None:
     indexed = subgraph_addresses()  # SubgraphUnavailable propagates, uncached
     if not indexed:
         return None
@@ -66,4 +71,4 @@ def _mismatch(network: str | None) -> str | None:
     shown = ", ".join(f"{role} {addr}" for role, addr in used.items())
     return (f"the subgraph and dincli read different DIN deployments: dincli uses {shown}, "
             f"but the subgraph indexes {', '.join(sorted(indexed))}. Not mixing them. Point "
-            "DIN_SUBGRAPH_URL and dincli's din_info.json at the same deployment.")
+            f"{env_name} and dincli's din_info.json at the same deployment.")

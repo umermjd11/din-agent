@@ -4,7 +4,7 @@ Version 0: read-only tools only. Nothing here signs or sends a transaction,
 and no tool ever receives a wallet, key or password.
 
 Data source priority for reads:
-  1. the subgraph (DIN_SUBGRAPH_URL): no wallet needed, fast, has history;
+  1. the subgraph (DIN_SUBGRAPH_TARGET: local=DIN_SUBGRAPH_URL [default], live=DIN_SUBGRAPH_LIVE_URL): no wallet needed, fast, has history;
   2. dincli, when the subgraph isn't configured, fails, is stale, hasn't indexed the
      data yet, or indexes a different deployment from dincli's (deployment.py).
 Writes (later) will go through dincli only.
@@ -184,7 +184,8 @@ def gi_participants(model_id: int, gi: int | None = None, network: str | None = 
 @server.tool(annotations=READ_ONLY)
 def list_models(limit: int = 20) -> str:
     """List registered models, newest first, with each model's latest training round
-    and its state. Needs the subgraph (DIN_SUBGRAPH_URL)."""
+    and its state. Needs the subgraph (DIN_SUBGRAPH_URL, or DIN_SUBGRAPH_LIVE_URL
+    when DIN_SUBGRAPH_TARGET=live)."""
     if not 1 <= limit <= 100:
         raise ToolError("limit must be between 1 and 100")
     try:

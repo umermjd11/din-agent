@@ -49,10 +49,10 @@ What a session looks like. ✅ marks tools that exist today; 🔜 marks planned 
 
 | Tool | What it does | Data source | Status |
 |---|---|---|---|
-| `gi_state` | State of a model's training round (global iteration, GI): its phase and whether it has ended | Subgraph, falling back to `dincli task gi show-state` | ✅ subgraph; ✅ `dincli` fallback with DevNet PR #418 (not merged yet) |
-| `gi_participants` | Who's in a round: registered aggregators and auditors, auditor batches, how many auditors have committed and revealed scores (commit-reveal), and the clients' local models with their evaluation results | Subgraph, falling back to 4 `dincli model-owner … show` commands (read-only, so they work for anyone, not just the model owner) | ✅ both paths (`dincli` with PR #418) |
+| `gi_state` | State of a model's training round (global iteration, GI): its phase and whether it has ended | Subgraph, falling back to `dincli task gi show-state` | ✅ subgraph; ✅ `dincli` fallback (DevNet PR #418 merged) |
+| `gi_participants` | Who's in a round: registered aggregators and auditors, auditor batches, how many auditors have committed and revealed scores (commit-reveal), and the clients' local models with their evaluation results | Subgraph, falling back to 4 `dincli model-owner … show` commands (read-only, so they work for anyone, not just the model owner) | ✅ both paths (`dincli` with PR #418 and commit/reveal counts with PR #422, both merged) |
 | `list_models` | Registered models, newest first, with each one's latest round | Subgraph | ✅ |
-| `din_contracts` | DIN platform contract addresses | `dincli system din-info` | ✅ with DevNet PR #418 (not merged yet) |
+| `din_contracts` | DIN platform contract addresses | `dincli system din-info` | ✅ (DevNet PR #418 merged) |
 | `dincli_version` | Installed `dincli` version | `dincli version` | ✅ |
 
 Status key: ✅ tested live against the DevNet 2.0 candidate on OP Sepolia (16 Dec 2026)
@@ -69,7 +69,7 @@ Every answer says which source it came from. A subgraph answer also says which b
 
 **Mixed deployments are refused.** The subgraph and `dincli` can read different DIN deployments on the same chain. On 16 Dec 2026 `dincli` read DevNet 1.0 while the subgraph read the 2.0 candidate, and the answers disagreed with no warning. Now, on its first subgraph read, din-agent compares `dincli`'s Coordinator address (from `system din-info`) with the contracts the subgraph indexes. If they differ, it doesn't use the subgraph, and the answer says why. This takes one `dincli` call (a few seconds) per server session. When `dincli` isn't available there's no second source to conflict with, so the subgraph is used as before.
 
-**Upstream fix:** released `dincli` asks for a wallet password even for read-only commands, so the `dincli` fallback can't run from an MCP server. The fix is [DevNet #417](https://github.com/InfiniteZeroFoundation/DevNet/issues/417) / [PR #418](https://github.com/InfiniteZeroFoundation/DevNet/pull/418), open and not merged yet. The `dincli` tools work with that branch.
+**Upstream fixes:** older `dincli` builds ask for a wallet password even for read-only commands, which broke the `dincli` fallback from an MCP server. That was fixed in [DevNet #417](https://github.com/InfiniteZeroFoundation/DevNet/issues/417) / [PR #418](https://github.com/InfiniteZeroFoundation/DevNet/pull/418) (merged 17 Dec 2026), and per-model commit/reveal counts in `lms-evaluation show` were added in [DevNet #421](https://github.com/InfiniteZeroFoundation/DevNet/issues/421) / [PR #422](https://github.com/InfiniteZeroFoundation/DevNet/pull/422) (merged 21 Dec 2026).
 
 ## Roadmap
 
@@ -83,9 +83,9 @@ Every answer says which source it came from. A subgraph answer also says which b
 Requires Python 3.12+, [uv](https://docs.astral.sh/uv/) and, for the `dincli` tools, `dincli` on your `PATH`.
 
 ```bash
-git clone <this repo> && cd din-agent
+git clone https://github.com/umermjd11/din-agent && cd din-agent
 uv sync
-uv run pytest        # 32 tests; only one reads the network: it fetches DevNet's DINShared.sol
+uv run pytest        # 42 tests; only one reads the network: it fetches DevNet's DINShared.sol
                      # to check the GI state names (set DIN_DEVNET_SHARED_SOL to a local copy)
 ```
 

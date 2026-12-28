@@ -82,6 +82,14 @@ Every answer says which source it came from. A subgraph answer also says which b
 
 Requires Python 3.12+, [uv](https://docs.astral.sh/uv/) and, for the `dincli` tools, `dincli` on your `PATH`.
 
+**Without cloning** (quickest way to run it; PyPI publish deferred):
+
+```bash
+uvx --from git+https://github.com/umermjd11/din-agent din-agent
+```
+
+**From a local clone** (for development and running the tests):
+
 ```bash
 git clone https://github.com/umermjd11/din-agent && cd din-agent
 uv sync
@@ -112,8 +120,10 @@ claude mcp add din-agent --scope user \
   --env DIN_SUBGRAPH_URL=http://localhost:8000/subgraphs/name/din-protocol \
   --env DIN_SUBGRAPH_NETWORK=sepolia_op_devnet \
   --env DIN_DINCLI_CWD=/path/to/your/din-state \
-  -- uv --directory /path/to/din-agent run din-agent
+  -- uvx --from git+https://github.com/umermjd11/din-agent din-agent
 ```
+
+If you cloned the repo locally, replace the last line with `-- uv --directory /path/to/din-agent run din-agent`.
 
 - `DIN_SUBGRAPH_URL` is optional. Leave it out if you don't run a subgraph, and din-agent will use `dincli` only.
 - `DIN_DINCLI_CWD` should be the folder holding your `dincli` `.env`, the one with your RPC URL.
@@ -127,7 +137,7 @@ Then:
 
 To change the settings later, run `claude mcp remove din-agent --scope user`, then add it again.
 
-**Other clients** (Claude Desktop, VS Code, Cursor, ...): add a stdio server with the command `uv --directory /path/to/din-agent run din-agent` and the same environment variables, in the client's MCP server settings.
+**Other clients** (Claude Desktop, VS Code, Cursor, ...): add a stdio server with the command `uvx --from git+https://github.com/umermjd11/din-agent din-agent` (or `uv --directory /path/to/din-agent run din-agent` from a local clone) and the same environment variables, in the client's MCP server settings.
 
 ## Safety
 

@@ -10,6 +10,9 @@ Data source priority for reads:
 Writes (later) will go through dincli only.
 """
 
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as pkg_version
+
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
@@ -18,11 +21,17 @@ from din_agent import deployment, dincli_runner, subgraph
 from din_agent.dincli_runner import DincliError
 from din_agent.subgraph import SubgraphUnavailable
 
+try:
+    __version__ = pkg_version("din-agent")
+except PackageNotFoundError:
+    __version__ = "unknown"
+
 NETWORKS = {"local", "sepolia_op_devnet"}
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=True)
 
 server = MCPServer(
     name="din-agent",
+    version=__version__,
     instructions=(
         "Tools for the DIN (InfiniteZero) DevNet, a federated-learning network coordinated "
         "by smart contracts. All tools are read-only. A 'GI' is a global iteration "

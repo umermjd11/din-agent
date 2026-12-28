@@ -83,3 +83,18 @@ def test_no_dincli_or_empty_subgraph_cannot_contradict(sources, monkeypatch):
     sources["indexed"] = []
     monkeypatch.setattr(deployment.dincli_runner, "run", lambda *a, **k: DIN_INFO.format(c=OLD_COORD))
     assert "source: subgraph" in server.gi_state(model_id=0)
+
+
+def test_cache_is_isolated_per_subgraph_endpoint(sources, monkeypatch):
+    live_url = "https://live.test/subgraphs/din-devnet"
+    monkeypatch.setenv("DIN_SUBGRAPH_LIVE_URL", live_url)
+
+    assert "source: subgraph (local)" in server.gi_state(model_id=0)
+    assert sources["dincli_calls"].count("din_info") == 1
+
+    monkeypatch.setenv("DIN_SUBGRAPH_TARGET", "live")
+    sources["indexed"] = [OLD_COORD.lower()]
+    out = server.gi_state(model_id=0)
+    assert sources["dincli_calls"].count("din_info") == 2
+    assert out.startswith("GI 1: from dincli")
+    assert "DIN_SUBGRAPH_LIVE_URL" in out

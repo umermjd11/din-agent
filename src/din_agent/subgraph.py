@@ -1,8 +1,9 @@
 """Read DIN protocol data from the DevNet subgraph (The Graph), when one is configured.
 
-Same opt-in rule as dincli's `dinrep` commands: set DIN_SUBGRAPH_URL, with no
-default. A subgraph indexes one deployment and queries carry no network filter,
-so a guessed default could silently answer for the wrong chain.
+Same opt-in rule as dincli's `dinrep` commands: set DIN_SUBGRAPH_URL (for the
+default `local` target) or DIN_SUBGRAPH_LIVE_URL (with DIN_SUBGRAPH_TARGET=live),
+with no default URL. A subgraph indexes one deployment and queries carry no
+network filter, so a guessed default could silently answer for the wrong chain.
 """
 
 import os
@@ -39,8 +40,31 @@ class SubgraphUnavailable(RuntimeError):
     """No subgraph configured, or the query failed. Callers may fall back to dincli."""
 
 
+_TARGET_ENV = {
+    "local": "DIN_SUBGRAPH_URL",
+    "live": "DIN_SUBGRAPH_LIVE_URL",
+}
+
+
+def target() -> str:
+    """Active subgraph target from DIN_SUBGRAPH_TARGET ('local' or 'live'; default 'local')."""
+    raw = os.environ.get("DIN_SUBGRAPH_TARGET", "").strip().lower()
+    if not raw:
+        return "local"
+    if raw not in _TARGET_ENV:
+        raise SubgraphUnavailable(
+            f"unknown DIN_SUBGRAPH_TARGET {raw!r}; use 'local' or 'live'"
+        )
+    return raw
+
+
+def url_env_name() -> str:
+    """Environment variable holding the active target's subgraph endpoint URL."""
+    return _TARGET_ENV[target()]
+
+
 def url() -> str | None:
-    return os.environ.get("DIN_SUBGRAPH_URL", "").strip() or None
+    return os.environ.get(url_env_name(), "").strip() or None
 
 
 def indexed_network() -> str | None:
@@ -65,9 +89,10 @@ def state_name(value: int) -> str:
 
 
 def query(gql: str, variables: dict | None = None) -> dict:
-    endpoint = url()
+    env_name = url_env_name()
+    endpoint = os.environ.get(env_name, "").strip() or None
     if endpoint is None:
-        raise SubgraphUnavailable("DIN_SUBGRAPH_URL is not set")
+        raise SubgraphUnavailable(f"{env_name} is not set")
     try:
         resp = httpx.post(endpoint, json={"query": gql, "variables": variables or {}},
                           timeout=TIMEOUT_S)
@@ -120,6 +145,7 @@ def gi_state(model_id: int, gi: int | None) -> str:
       models(where: {{modelId: $modelId}}) {{ disabled globalIterations({gi_filter}) {{ {_GI_FIELDS} }} }}
     }}"""
     variables = {"modelId": str(model_id)} | ({"gi": str(gi)} if gi is not None else {})
+    active = target()
     data = query(gql, variables)
     fresh = check_fresh(data)
 
@@ -138,11 +164,12 @@ def gi_state(model_id: int, gi: int | None) -> str:
     ]
     if models[0].get("disabled"):
         lines.append("note: this model is disabled (no new GIs can start)")
-    lines.append(f"source: subgraph, {fresh}")
+    lines.append(f"source: subgraph ({active}), {fresh}")
     return "\n".join(lines)
 
 
 def list_models(limit: int = 20) -> str:
+    active = target()
     data = query(
         """query($first: Int!) {
           _meta { block { number timestamp } }
@@ -156,14 +183,14 @@ def list_models(limit: int = 20) -> str:
     fresh = check_fresh(data)
     models = data.get("models") or []
     if not models:
-        return f"No models registered (source: subgraph, {fresh})."
+        return f"No models registered (source: subgraph ({active}), {fresh})."
     rows = []
     for m in models:
         last = (m.get("globalIterations") or [None])[0]
         gi = f"GI {last['gi']} {state_name(int(last['currentState']))}" if last else "no GI yet"
         flags = ", ".join(f for f, on in [("open-source", m["isOpenSource"]), ("disabled", m["disabled"])] if on)
         rows.append(f"- model {m['modelId']} (owner {m['owner']}{', ' + flags if flags else ''}): {gi}")
-    return "\n".join(rows + [f"source: subgraph, {fresh}"])
+    return "\n".join(rows + [f"source: subgraph ({active}), {fresh}"])
 
 
 def gi_participants(model_id: int, gi: int | None) -> str:
@@ -186,6 +213,7 @@ def gi_participants(model_id: int, gi: int | None) -> str:
       }} }}
     }}"""
     variables = {"modelId": str(model_id)} | ({"gi": str(gi)} if gi is not None else {})
+    active = target()
     data = query(gql, variables)
     fresh = check_fresh(data)
 
@@ -199,16 +227,29 @@ def gi_participants(model_id: int, gi: int | None) -> str:
     auditors = [r["auditor"] for r in g["auditorRegistrations"]]
     batches = g["auditBatches"]
     submissions = g["localModelSubmissions"]
-    committed_by = {c["auditor"] for b in batches for c in b.get("scoreCommitments", [])}
-    revealed_by = {c["auditor"] for b in batches for c in b.get("scoreCommitments", []) if c["revealed"]}
-    scored_by = {s["auditor"] for b in batches for s in b["scoreSubmissions"]}
+    all_commitments = [c for b in batches for c in b.get("scoreCommitments", [])]
+    all_score_subs = [s for b in batches for s in b["scoreSubmissions"]]
+    committed_by = {c["auditor"] for c in all_commitments}
+    revealed_by = {c["auditor"] for c in all_commitments if c["revealed"]}
+    partial_by = revealed_by & {c["auditor"] for c in all_commitments if not c["revealed"]}
+    scored_by = {s["auditor"] for s in all_score_subs}
+    total_scores_revealed = sum(1 for c in all_commitments if c["revealed"])
+    partial_summary = f" ({len(partial_by)} partial)" if partial_by else ""
 
     def batch_line(b: dict) -> str:
-        committed = {c["auditor"] for c in b.get("scoreCommitments", [])}
-        revealed = {c["auditor"] for c in b.get("scoreCommitments", []) if c["revealed"]}
-        scored = {s["auditor"] for s in b["scoreSubmissions"]}
-        return (f"  - batch {b['batchId']}: {len(committed)} auditor(s) committed, "
-                f"{len(revealed)} revealed, {len(scored)} with recorded scores")
+        commitments = b.get("scoreCommitments", [])
+        score_subs = b["scoreSubmissions"]
+        committed = {c["auditor"] for c in commitments}
+        revealed = {c["auditor"] for c in commitments if c["revealed"]}
+        partial = revealed & {c["auditor"] for c in commitments if not c["revealed"]}
+        scored = {s["auditor"] for s in score_subs}
+        scores_revealed = sum(1 for c in commitments if c["revealed"])
+        partial_note = f" ({len(partial)} partial)" if partial else ""
+        return (
+            f"  - batch {b['batchId']}: {len(committed)} auditor(s) committed, "
+            f"{len(revealed)} revealed{partial_note}, {len(scored)} with recorded scores "
+            f"({scores_revealed}/{len(commitments)} score(s) revealed, {len(score_subs)} recorded)"
+        )
 
     lines = [
         f"Model {model_id}, GI {g['gi']} (state {g['currentState']} = {state_name(int(g['currentState']))})",
@@ -221,11 +262,16 @@ def gi_participants(model_id: int, gi: int | None) -> str:
         "Scoring is commit-reveal: auditors first commit a hash of their scores, then reveal them.",
         (
             f"Auditors who committed scores: {len(committed_by)} of {len(auditors)}; "
-            f"revealed: {len(revealed_by)}; with recorded scores: {len(scored_by)}"
+            f"revealed: {len(revealed_by)}{partial_summary}; with recorded scores: {len(scored_by)}"
+        ),
+        (
+            f"Individual scores (one per auditor per model): "
+            f"{total_scores_revealed} of {len(all_commitments)} committed score(s) revealed; "
+            f"{len(all_score_subs)} recorded"
         ),
         f"Local models submitted by clients: {len(submissions)}",
         *[f"  - model {s['modelIndex']} from {s['client']}: eligible={s['eligible']}, "
           f"approved={s['approved']}, final avg score={s['finalAvgScore']}" for s in submissions],
-        f"source: subgraph, {fresh}",
+        f"source: subgraph ({active}), {fresh}",
     ]
     return "\n".join(lines)

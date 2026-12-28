@@ -13,5 +13,7 @@ def _deployment_check(request, monkeypatch):
     # No real RPC in unit tests: the chain-head check is off unless a test sets it up.
     monkeypatch.delenv("DIN_RPC_URL", raising=False)
     monkeypatch.delenv("DIN_DINCLI_CWD", raising=False)
+    monkeypatch.delenv("DIN_SUBGRAPH_TARGET", raising=False)
+    monkeypatch.delenv("DIN_SUBGRAPH_LIVE_URL", raising=False)
     if request.node.get_closest_marker("deployment_check") is None:
         monkeypatch.setattr(deployment, "check", lambda network: None)

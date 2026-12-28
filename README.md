@@ -93,8 +93,10 @@ uvx --from git+https://github.com/umermjd11/din-agent din-agent
 ```bash
 git clone https://github.com/umermjd11/din-agent && cd din-agent
 uv sync
-uv run pytest        # 42 tests; only one reads the network: it fetches DevNet's DINShared.sol
+uv run pytest        # 47 tests; 5 live tests are deselected by default; one fetches DevNet's DINShared.sol
                      # to check the GI state names (set DIN_DEVNET_SHARED_SOL to a local copy)
+uv run python evals/fail_closed.py   # offline 5-case fail-closed eval
+uv run pytest -m live                # opt-in live smoke tests (needs DIN_SUBGRAPH_URL and/or DIN_DINCLI)
 ```
 
 ### Configure

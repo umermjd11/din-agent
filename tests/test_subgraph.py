@@ -142,11 +142,40 @@ def test_gi_participants_from_subgraph(graph):
     assert "Model 0, GI 1 (state 15 = LMSevaluationStarted)" in out
     assert "Aggregators registered: 2" in out
     assert "Auditors registered: 3" in out
-    assert "  - batch 0: 2 auditor(s) committed, 1 revealed, 1 with recorded scores" in out
-    assert "  - batch 1: 0 auditor(s) committed, 0 revealed, 0 with recorded scores" in out
+    assert "  - batch 0: 2 auditor(s) committed, 1 revealed, 1 with recorded scores (1/2 score(s) revealed, 2 recorded)" in out
+    assert "  - batch 1: 0 auditor(s) committed, 0 revealed, 0 with recorded scores (0/0 score(s) revealed, 0 recorded)" in out
     assert "Auditors who committed scores: 2 of 3; revealed: 1; with recorded scores: 1" in out
+    assert "Individual scores (one per auditor per model): 1 of 2 committed score(s) revealed; 2 recorded" in out
     assert "  - model 0 from 0xc0: eligible=None" in out
     assert graph.sent[0]["variables"] == {"modelId": "0", "gi": "1"}
+
+
+def test_gi_participants_reports_partial_and_multi_model_scores(graph):
+    gi = {
+        "gi": "1", "currentState": 16,
+        "aggregatorRegistrations": [],
+        "auditorRegistrations": [{"auditor": "0xaud1"}, {"auditor": "0xaud2"}],
+        "auditBatches": [
+            {"batchId": "0",
+             "scoreCommitments": [
+                 {"auditor": "0xaud1", "revealed": True},
+                 {"auditor": "0xaud1", "revealed": True},
+                 {"auditor": "0xaud2", "revealed": True},
+                 {"auditor": "0xaud2", "revealed": False},
+             ],
+             "scoreSubmissions": [
+                 {"auditor": "0xaud1"},
+                 {"auditor": "0xaud1"},
+                 {"auditor": "0xaud2"},
+             ]},
+        ],
+        "localModelSubmissions": [],
+    }
+    graph.reply = {"data": {"_meta": meta(), "models": [{"globalIterations": [gi]}]}}
+    out = server.gi_participants(model_id=0, gi=1)
+    assert "  - batch 0: 2 auditor(s) committed, 2 revealed (1 partial), 2 with recorded scores (3/4 score(s) revealed, 3 recorded)" in out
+    assert "Auditors who committed scores: 2 of 2; revealed: 2 (1 partial); with recorded scores: 2" in out
+    assert "Individual scores (one per auditor per model): 3 of 4 committed score(s) revealed; 3 recorded" in out
 
 
 def test_gi_participants_falls_back_to_dincli_sections(graph, monkeypatch):

@@ -227,16 +227,29 @@ def gi_participants(model_id: int, gi: int | None) -> str:
     auditors = [r["auditor"] for r in g["auditorRegistrations"]]
     batches = g["auditBatches"]
     submissions = g["localModelSubmissions"]
-    committed_by = {c["auditor"] for b in batches for c in b.get("scoreCommitments", [])}
-    revealed_by = {c["auditor"] for b in batches for c in b.get("scoreCommitments", []) if c["revealed"]}
-    scored_by = {s["auditor"] for b in batches for s in b["scoreSubmissions"]}
+    all_commitments = [c for b in batches for c in b.get("scoreCommitments", [])]
+    all_score_subs = [s for b in batches for s in b["scoreSubmissions"]]
+    committed_by = {c["auditor"] for c in all_commitments}
+    revealed_by = {c["auditor"] for c in all_commitments if c["revealed"]}
+    partial_by = revealed_by & {c["auditor"] for c in all_commitments if not c["revealed"]}
+    scored_by = {s["auditor"] for s in all_score_subs}
+    total_scores_revealed = sum(1 for c in all_commitments if c["revealed"])
+    partial_summary = f" ({len(partial_by)} partial)" if partial_by else ""
 
     def batch_line(b: dict) -> str:
-        committed = {c["auditor"] for c in b.get("scoreCommitments", [])}
-        revealed = {c["auditor"] for c in b.get("scoreCommitments", []) if c["revealed"]}
-        scored = {s["auditor"] for s in b["scoreSubmissions"]}
-        return (f"  - batch {b['batchId']}: {len(committed)} auditor(s) committed, "
-                f"{len(revealed)} revealed, {len(scored)} with recorded scores")
+        commitments = b.get("scoreCommitments", [])
+        score_subs = b["scoreSubmissions"]
+        committed = {c["auditor"] for c in commitments}
+        revealed = {c["auditor"] for c in commitments if c["revealed"]}
+        partial = revealed & {c["auditor"] for c in commitments if not c["revealed"]}
+        scored = {s["auditor"] for s in score_subs}
+        scores_revealed = sum(1 for c in commitments if c["revealed"])
+        partial_note = f" ({len(partial)} partial)" if partial else ""
+        return (
+            f"  - batch {b['batchId']}: {len(committed)} auditor(s) committed, "
+            f"{len(revealed)} revealed{partial_note}, {len(scored)} with recorded scores "
+            f"({scores_revealed}/{len(commitments)} score(s) revealed, {len(score_subs)} recorded)"
+        )
 
     lines = [
         f"Model {model_id}, GI {g['gi']} (state {g['currentState']} = {state_name(int(g['currentState']))})",
@@ -249,7 +262,12 @@ def gi_participants(model_id: int, gi: int | None) -> str:
         "Scoring is commit-reveal: auditors first commit a hash of their scores, then reveal them.",
         (
             f"Auditors who committed scores: {len(committed_by)} of {len(auditors)}; "
-            f"revealed: {len(revealed_by)}; with recorded scores: {len(scored_by)}"
+            f"revealed: {len(revealed_by)}{partial_summary}; with recorded scores: {len(scored_by)}"
+        ),
+        (
+            f"Individual scores (one per auditor per model): "
+            f"{total_scores_revealed} of {len(all_commitments)} committed score(s) revealed; "
+            f"{len(all_score_subs)} recorded"
         ),
         f"Local models submitted by clients: {len(submissions)}",
         *[f"  - model {s['modelIndex']} from {s['client']}: eligible={s['eligible']}, "

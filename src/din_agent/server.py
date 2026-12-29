@@ -195,6 +195,29 @@ def list_models(limit: int = 20) -> str:
         raise ToolError(f"list_models needs the subgraph: {e}") from e
 
 
+@server.tool(annotations=READ_ONLY)
+def model_info(model_id: int, network: str | None = None) -> str:
+    """Show a registered model's owner, per-model contract addresses (task coordinator
+    and task auditor), open-source/disabled flags, manifest CID, and latest GI.
+    Uses the subgraph when configured and fresh (note: manifestCID is a bytes32 digest
+    and genesis model CID is not indexed), otherwise falls back to `dincli task explore`
+    (which returns the full base32 manifest CID and genesis model CID)."""
+    if model_id < 0:
+        raise ToolError("model_id must be a non-negative integer")
+    network = _network(network)
+    try:
+        subgraph.check_network(network)
+        deployment.check(network or subgraph.indexed_network())
+        return subgraph.model_info(model_id)
+    except SubgraphUnavailable as e:
+        reason = str(e)
+    try:
+        out = dincli_runner.run("model_info", [str(model_id)], network)
+    except DincliError as e:
+        raise ToolError(f"subgraph: {reason}\ndincli: {e}") from e
+    return f"{out}\nsource: dincli (subgraph skipped: {reason})"
+
+
 def main() -> None:
     server.run()  # stdio transport: the MCP client starts this process
 

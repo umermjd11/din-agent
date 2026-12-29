@@ -112,3 +112,18 @@ def test_live_list_models():
     assert out.strip()
     assert re.search(r"source: subgraph \((?:local|live)\), indexed up to block \d+", out), out
     assert "model " in out or "No models registered" in out
+
+
+def test_live_model_info():
+    model_id, _gi, network = _target()
+    out = server.model_info(model_id=model_id, network=network)
+    assert out.strip()
+    assert "Traceback" not in out
+    if "source: subgraph" in out:
+        assert re.search(rf"Model {model_id} \(", out), out
+        assert re.search(r"task coordinator:\s*0x[0-9a-fA-F]{40}", out), out
+        assert re.search(r"task auditor:\s*0x[0-9a-fA-F]{40}", out), out
+    else:
+        assert "source: dincli (subgraph skipped:" in out, out
+        assert re.search(r"Task Coordinator Address\s*:\s*0x[0-9a-fA-F]{40}", out), out
+        assert re.search(r"Task Auditor Address\s*:\s*0x[0-9a-fA-F]{40}", out), out

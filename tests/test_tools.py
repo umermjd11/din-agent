@@ -161,3 +161,16 @@ def test_gi_participants_says_unknown_on_old_dincli(monkeypatch):
     out = server.gi_participants(model_id=0, gi=1, network="sepolia_op_devnet")
     assert "does not report commit/reveal counts" in out
     assert "unknown here (not zero)" in out
+
+
+def test_model_info_falls_back_to_dincli_without_subgraph(calls, monkeypatch):
+    monkeypatch.delenv("DIN_SUBGRAPH_URL", raising=False)
+    out = server.model_info(model_id=0, network="sepolia_op_devnet")
+    assert "source: dincli (subgraph skipped: DIN_SUBGRAPH_URL is not set)" in out
+    assert calls[0] == ["/bin/dincli", "--network", "sepolia_op_devnet", "task", "explore", "0"]
+
+
+def test_model_info_negative_id_rejected(calls):
+    with pytest.raises(Exception, match="non-negative"):
+        server.model_info(model_id=-1)
+    assert calls == []

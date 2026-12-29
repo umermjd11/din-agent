@@ -14,6 +14,7 @@ ALLOWED: dict[str, list[str]] = {
     "version": ["version"],
     "din_info": ["system", "din-info"],
     "gi_state": ["task", "gi", "show-state"],
+    "model_info": ["task", "explore"],
     "gi_auditors": ["model-owner", "gi", "show-registered-auditors"],
     "gi_aggregators": ["model-owner", "gi", "show-registered-aggregators"],
     "auditor_batches": ["model-owner", "auditor-batches", "show"],

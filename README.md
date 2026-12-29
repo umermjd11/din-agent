@@ -52,6 +52,7 @@ What a session looks like. ✅ marks tools that exist today; 🔜 marks planned 
 | `gi_state` | State of a model's training round (global iteration, GI): its phase and whether it has ended | Subgraph, falling back to `dincli task gi show-state` | ✅ subgraph; ✅ `dincli` fallback (DevNet PR #418 merged) |
 | `gi_participants` | Who's in a round: registered aggregators and auditors, auditor batches, how many auditors have committed and revealed scores (commit-reveal), and the clients' local models with their evaluation results | Subgraph, falling back to 4 `dincli model-owner … show` commands (read-only, so they work for anyone, not just the model owner) | ✅ both paths (`dincli` with PR #418 and commit/reveal counts with PR #422, both merged) |
 | `list_models` | Registered models, newest first, with each one's latest round | Subgraph | ✅ |
+| `model_info` | A model's owner, per-model contracts (task coordinator and task auditor), open-source/disabled flags, manifest CID, and latest round (plus genesis model CID on the `dincli` path) | Subgraph, falling back to `dincli task explore` | ✅ both paths |
 | `din_contracts` | DIN platform contract addresses | `dincli system din-info` | ✅ (DevNet PR #418 merged) |
 | `dincli_version` | Installed `dincli` version | `dincli version` | ✅ |
 
@@ -93,8 +94,8 @@ uvx --from git+https://github.com/umermjd11/din-agent din-agent
 ```bash
 git clone https://github.com/umermjd11/din-agent && cd din-agent
 uv sync
-uv run pytest        # 52 tests; 5 live tests are deselected by default; one fetches DevNet's DINShared.sol
-                     # to check the GI state names (set DIN_DEVNET_SHARED_SOL to a local copy)
+uv run pytest        # 60 tests (1 skipped on master for HTTP auth test); 6 live tests deselected by default;
+                     # one fetches DevNet's DINShared.sol to check GI state names (set DIN_DEVNET_SHARED_SOL to a local copy)
 uv run python evals/fail_closed.py   # offline 5-case fail-closed eval
 uv run pytest -m live                # opt-in live smoke tests (needs DIN_SUBGRAPH_URL or DIN_SUBGRAPH_LIVE_URL, and/or DIN_DINCLI)
 ```

@@ -270,3 +270,66 @@ def test_unknown_subgraph_target_fails_closed(monkeypatch):
     assert "unknown DIN_SUBGRAPH_TARGET 'staging'" in out
     with pytest.raises(Exception, match="unknown DIN_SUBGRAPH_TARGET 'staging'"):
         server.list_models()
+
+
+MODEL_INFO = {
+    "modelId": "0",
+    "owner": "0xbe77e7fbdb328e59c945c7b8121d917d731dbccd",
+    "isOpenSource": True,
+    "disabled": False,
+    "manifestCID": "0x9464760b32cfc1a30085e104726231f90d70eac58ad7e85c233698e923a2eac5",
+    "taskCoordinator": "0x113553e1a2b93246302fabbe061b6fa610c95039",
+    "taskAuditor": "0x04760cd3f8bf7311404eaa7c0c198b605b4a0c74",
+    "createdAtBlock": "52433113",
+    "createdAtTimestamp": "1796668766",
+    "globalIterations": [{"gi": "1", "currentState": 16, "ended": False}],
+}
+
+
+def test_model_info_from_subgraph(graph):
+    graph.reply = {"data": {"_meta": meta(), "models": [MODEL_INFO]}}
+    out = server.model_info(model_id=0)
+    assert "Model 0 (open-source, enabled)" in out
+    assert "owner: 0xbe77e7fbdb328e59c945c7b8121d917d731dbccd" in out
+    assert "task coordinator: 0x113553e1a2b93246302fabbe061b6fa610c95039" in out
+    assert "task auditor: 0x04760cd3f8bf7311404eaa7c0c198b605b4a0c74" in out
+    assert "manifest CID (bytes32 digest): 0x9464760b" in out
+    assert "genesis model CID: not indexed by the subgraph" in out
+    assert "latest GI: GI 1 (state 16 = LMSevaluationRevealStarted, ended: no)" in out
+    assert "source: subgraph (local), indexed up to block 123" in out
+    assert graph.sent[0]["variables"] == {"modelId": "0"}
+
+
+def test_model_info_private_disabled_without_gi(graph):
+    model = MODEL_INFO | {"modelId": "2", "isOpenSource": False, "disabled": True,
+                          "globalIterations": []}
+    graph.reply = {"data": {"_meta": meta(), "models": [model]}}
+    out = server.model_info(model_id=2)
+    assert "Model 2 (private, disabled)" in out
+    assert "latest GI: none yet" in out
+
+
+def test_model_info_falls_back_when_not_indexed(graph, monkeypatch):
+    graph.reply = {"data": {"_meta": meta(), "models": []}}
+    monkeypatch.setattr(server.dincli_runner, "run",
+                        lambda *a: "Task Auditor Address : 0x0476")
+    out = server.model_info(model_id=7)
+    assert out.startswith("Task Auditor Address : 0x0476")
+    assert "subgraph skipped: model 7 not found in the subgraph" in out
+
+
+def test_model_info_bad_network_rejected_before_any_query(graph):
+    with pytest.raises(Exception, match="unknown network"):
+        server.model_info(model_id=0, network="mainnet")
+    assert graph.sent == []
+
+
+def test_model_info_all_sources_fail(graph, monkeypatch):
+    graph.reply = httpx.ConnectError("refused")
+
+    def fail(*a):
+        raise server.DincliError("no rpc")
+
+    monkeypatch.setattr(server.dincli_runner, "run", fail)
+    with pytest.raises(Exception, match="no rpc"):
+        server.model_info(model_id=0)

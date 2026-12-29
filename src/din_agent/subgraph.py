@@ -193,6 +193,59 @@ def list_models(limit: int = 20) -> str:
     return "\n".join(rows + [f"source: subgraph ({active}), {fresh}"])
 
 
+def model_info(model_id: int) -> str:
+    """Per-model metadata and contract addresses from the subgraph.
+
+    Note: the subgraph indexes manifestCID as a raw bytes32 digest (without the IPFS
+    multicodec) and does not index the genesis model CID; dincli `task explore` returns both.
+    """
+    active = target()
+    data = query(
+        """query($modelId: BigInt!) {
+          _meta { block { number timestamp } }
+          models(where: {modelId: $modelId}) {
+            modelId owner isOpenSource disabled manifestCID
+            taskCoordinator taskAuditor
+            createdAtBlock createdAtTimestamp
+            globalIterations(orderBy: gi, orderDirection: desc, first: 1) {
+              gi currentState ended
+            }
+          }
+        }""",
+        {"modelId": str(model_id)},
+    )
+    fresh = check_fresh(data)
+    models = data.get("models") or []
+    if not models:
+        raise SubgraphUnavailable(f"model {model_id} not found in the subgraph")
+    m = models[0]
+    flags = [
+        "open-source" if m["isOpenSource"] else "private",
+        "disabled" if m["disabled"] else "enabled",
+    ]
+    last = (m.get("globalIterations") or [None])[0]
+    if last:
+        gi_line = (
+            f"GI {last['gi']} (state {last['currentState']} = "
+            f"{state_name(int(last['currentState']))}, "
+            f"ended: {'yes' if last['ended'] else 'no'})"
+        )
+    else:
+        gi_line = "none yet"
+    lines = [
+        f"Model {m['modelId']} ({', '.join(flags)})",
+        f"owner: {m['owner']}",
+        f"task coordinator: {m['taskCoordinator']}",
+        f"task auditor: {m['taskAuditor']}",
+        f"manifest CID (bytes32 digest): {m['manifestCID']}",
+        "genesis model CID: not indexed by the subgraph (only dincli `task explore` reports it)",
+        f"created at: block {m['createdAtBlock']} (timestamp {m['createdAtTimestamp']})",
+        f"latest GI: {gi_line}",
+        f"source: subgraph ({active}), {fresh}",
+    ]
+    return "\n".join(lines)
+
+
 def gi_participants(model_id: int, gi: int | None) -> str:
     """Who took part in a GI: registered aggregators and auditors, auditor batches with
     the auditors that submitted scores, and the clients' local model submissions."""
